@@ -157,9 +157,14 @@ func (m *model) openHit(entry ipc.Chat) tea.Cmd {
 		c = cur
 	}
 	stop := m.stopTyping()
-	m.active, m.activeChat = c.JID, c
-	m.msgs, m.msgSel, m.replyTo, m.attach = nil, -1, nil, nil
-	m.mention, m.mentioned = mentionState{}, map[string]string{}
+	if c.JID != m.active {
+		m.saveDraft() // o que está escrito é da conversa de antes
+		m.active = c.JID
+		m.restoreDraft()
+	}
+	m.activeChat = c
+	m.msgs, m.msgSel = nil, -1
+	m.mention = mentionState{}
 	m.loadingOld, m.noMoreOld, m.gap = false, false, false
 	m.layout()
 	m.refreshMessages(true)

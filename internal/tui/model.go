@@ -1698,7 +1698,19 @@ func (m *model) flushPendingOpen() tea.Cmd {
 	if m.searching {
 		m.stopSearch(true)
 	}
-	m.active = "" // força recarregar mesmo se for o chat já aberto
+	if c.JID == m.active {
+		// Recarrega o chat já aberto sem mexer no que está sendo escrito.
+		e, text := m.editing, m.input.Value()
+		m.saveDraft()
+		m.active = ""
+		cmd := m.open(c)
+		if e != nil {
+			m.editing = e
+			m.input.SetValue(text)
+			m.layout()
+		}
+		return cmd
+	}
 	return m.open(c)
 }
 
