@@ -104,7 +104,8 @@ func Run(ctx context.Context, opt Options) error {
 	if pairingMode {
 		state = "pairing"
 	}
-	d := &Daemon{log: log, st: st, status: ipc.Status{State: state}, notif: newNotifier(), avatars: newAvatars()}
+	d := &Daemon{log: log, st: st, status: ipc.Status{State: state}, notif: newNotifier()}
+	d.avatars = newAvatars(waPhotos{d})
 	cfg, cfgErr := config.Load()
 	if cfgErr != nil {
 		log.Warn("config", "err", cfgErr) // vale o que deu para ler; o resto, padrão
@@ -144,6 +145,11 @@ func Run(ctx context.Context, opt Options) error {
 		log.Warn("limpando cache de mídia", "err", err)
 	} else if n > 0 {
 		log.Info("cache de mídia limpo", "arquivos", n)
+	}
+	if n, err := pruneAvatars(time.Now()); err != nil {
+		log.Warn("limpando fotos de perfil", "err", err)
+	} else if n > 0 {
+		log.Info("fotos de perfil antigas apagadas", "arquivos", n)
 	}
 
 	switch {
@@ -269,6 +275,8 @@ func (d *Daemon) onEvent(evt any) {
 				d.pushChat(jid)
 			}
 		}
+	case *events.Picture:
+		d.onPicture(ctx, e)
 	case *events.Archive:
 		// O whatsmeow já gravou no ChatSettings; só avisa as TUIs.
 		d.pushChat(d.normalize(ctx, e.JID).String())
@@ -492,6 +500,9 @@ func (d *Daemon) normalize(ctx context.Context, jid types.JID) types.JID {
 	jid = jid.ToNonAD()
 	if jid.Server != types.HiddenUserServer {
 		return jid
+	}
+	if id := d.cli.Store.ID; id != nil && d.cli.Store.LID.User != "" && jid.User == d.cli.Store.LID.User {
+		return id.ToNonAD() // o seu próprio LID nem sempre está no mapa
 	}
 	if pn, err := d.cli.Store.LIDs.GetPNForLID(ctx, jid); err == nil && !pn.IsEmpty() {
 		return pn.ToNonAD()

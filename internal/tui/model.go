@@ -174,7 +174,7 @@ type model struct {
 
 	imgs      *images
 	avatars   map[string]*ipc.Media // jid -> foto (nil = sem foto ou buscando)
-	avAsked   map[string]bool
+	avAsked   map[string]time.Time  // quando a foto de cada JID foi pedida
 	avQueue   []string
 	avTries   map[string]int    // falhas seguidas ao pedir a foto de cada JID
 	fallbacks map[string]string // jid -> PNG com iniciais
@@ -267,7 +267,7 @@ func Run() error {
 func newModel(cli *ipc.Client) *model {
 	m := &model{cli: cli, input: newInput(), search: newSearch(), vp: viewport.New(), emojiRecent: loadRecentEmoji(),
 		status: "conectando", termFocused: true, msgSel: -1, selAnchor: -1, imgs: newImages(),
-		avatars: map[string]*ipc.Media{}, avAsked: map[string]bool{}, avTries: map[string]int{}, fallbacks: map[string]string{},
+		avatars: map[string]*ipc.Media{}, avAsked: map[string]time.Time{}, avTries: map[string]int{}, fallbacks: map[string]string{},
 		autoAsked: map[string]bool{}, presence: map[string]*presenceState{},
 		members: map[string][]ipc.Member{}, mentioned: map[string]string{}}
 	m.vp.MouseWheelEnabled = false // a roda é tratada em input.go
@@ -498,6 +498,7 @@ func (m *model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.FocusMsg:
 		m.termFocused = true
 		m.imgs.refocus(time.Now())
+		m.releaseAvatars(avatarFocusAge)
 		cmds := []tea.Cmd{m.syncViewing()}
 		if m.activeChat.Unread > 0 {
 			// Voltou para a janela com mensagem nova no chat aberto.
@@ -693,11 +694,7 @@ func (m *model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.cli.Close()
 		m.cli = msg.cli
 		m.sentViewing = ""
-		cmds := []tea.Cmd{m.loadChats(), m.loadStatus(), waitEvent(m.cli), m.syncViewing()}
-		if m.active != "" {
-			cmds = append(cmds, m.loadMessages(m.active, 0))
-		}
-		return m, tea.Batch(cmds...)
+		return m, tea.Batch(m.reloadAll(), waitEvent(m.cli))
 
 	case mediaMsg:
 		return m, m.onMedia(msg)
@@ -717,9 +714,11 @@ func (m *model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case avatarMsg:
+		// Sem foto (media nil) também redesenha: volta às iniciais.
+		changed := !sameAvatar(m.avatars[msg.jid], msg.media)
 		m.avatars[msg.jid] = msg.media
 		delete(m.avTries, msg.jid) // respondeu: a próxima falha começa do zero
-		if msg.media != nil && m.activeChat.Kind == "group" {
+		if changed && m.activeChat.Kind == "group" {
 			m.rerenderKeepingPlace()
 		}
 		return m, nil
@@ -759,8 +758,35 @@ func (m *model) rerenderKeepingPlace() {
 	}
 }
 
+// reloadAll recarrega tudo que a tela mostra: depois de reconectar, o que
+// aconteceu no meio não virou evento.
+func (m *model) reloadAll() tea.Cmd {
+	m.releaseAvatars(0)
+	m.members = map[string][]ipc.Member{}
+	cmds := []tea.Cmd{m.loadChats(), m.loadStatus(), m.syncViewing(), m.reloadGallery()}
+	if m.active != "" {
+		m.gap, m.msgSel = false, -1 // as mensagens recarregam do fim
+		cmds = append(cmds, m.loadMessages(m.active, 0), m.loadPins(m.active), m.loadAdmin(m.active))
+	}
+	if m.stories != nil {
+		cmds = append(cmds, m.loadStatuses())
+	}
+	if m.tab == tabStarred {
+		cmds = append(cmds, m.loadStarred())
+	}
+	if m.profileOpen {
+		cmds = append(cmds, m.reloadProfile())
+	}
+	if m.meOpen {
+		cmds = append(cmds, m.refreshMe())
+	}
+	return tea.Batch(cmds...)
+}
+
 func (m *model) onEvent(f ipc.Frame) tea.Cmd {
 	switch f.Event {
+	case ipc.EvAvatar:
+		return m.onAvatarChange(f.Data)
 	case ipc.EvStatus:
 		var st ipc.Status
 		if json.Unmarshal(f.Data, &st) == nil {
@@ -1134,8 +1160,8 @@ func (m *model) avatar(jid, name string, cols, rows int) string {
 	if !m.imgs.enabled {
 		return textAvatar(jid, name, cols, rows)
 	}
-	if !m.avAsked[jid] {
-		m.avAsked[jid] = true
+	if _, ok := m.avAsked[jid]; !ok {
+		m.avAsked[jid] = time.Now()
 		m.avQueue = append(m.avQueue, jid)
 	}
 	if md := m.avatars[jid]; md != nil {
@@ -1178,6 +1204,57 @@ func (m *model) prepareAvatars() {
 	if m.me != "" {
 		m.smallAvatar(m.me, m.myName)
 	}
+}
+
+// avatarFocusAge: ao voltar o foco, fotos pedidas há mais que isto são
+// pedidas de novo (o daemon responde do cache e revalida o que venceu).
+const avatarFocusAge = 30 * time.Minute
+
+// sameAvatar: as duas respostas mostram a mesma imagem.
+func sameAvatar(a, b *ipc.Media) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return a.Preview == b.Preview
+}
+
+// releaseAvatars deixa pedir de novo as fotos pedidas há mais de age (0 =
+// todas). A imagem que há continua na tela até a resposta.
+func (m *model) releaseAvatars(age time.Duration) {
+	n := len(m.avAsked)
+	for jid, at := range m.avAsked {
+		if age == 0 || time.Since(at) > age {
+			delete(m.avAsked, jid)
+			delete(m.avTries, jid)
+		}
+	}
+	if len(m.avAsked) != n && m.activeChat.Kind == "group" {
+		m.rerenderKeepingPlace() // as dos participantes saem daqui
+	}
+}
+
+// onAvatarChange: a foto de alguém mudou. Libera o JID; o quadro que o mostra
+// pede de novo, com a imagem antiga na tela até a resposta.
+func (m *model) onAvatarChange(data json.RawMessage) tea.Cmd {
+	var c ipc.AvatarChange
+	if json.Unmarshal(data, &c) != nil {
+		return nil
+	}
+	for _, jid := range c.JIDs {
+		delete(m.avAsked, jid)
+		delete(m.avTries, jid)
+	}
+	if m.activeChat.Kind == "group" {
+		m.rerenderKeepingPlace()
+	}
+	var cmds []tea.Cmd
+	if m.profileOpen && slices.Contains(c.JIDs, m.active) {
+		cmds = append(cmds, m.reloadProfile())
+	}
+	if m.meOpen && (slices.Contains(c.JIDs, m.me) || (m.meData != nil && slices.Contains(c.JIDs, m.meData.JID))) {
+		cmds = append(cmds, m.refreshMe())
+	}
+	return tea.Batch(cmds...)
 }
 
 // avatarRetryDelay é a espera antes de pedir de novo a foto de um JID que

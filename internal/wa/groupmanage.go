@@ -79,7 +79,7 @@ func (d *Daemon) groupSetting(ctx context.Context, chat, key, value string) erro
 		}
 		_, err := d.cli.SetGroupPhoto(ctx, jid, jpg)
 		if err == nil {
-			d.forgetAvatar(chat)
+			d.forgetAvatar(ctx, jid, jpg == nil)
 		}
 		return err
 	case "announce":
@@ -155,11 +155,4 @@ func squareJPEG(path string) ([]byte, error) {
 	}
 	jpg, _, _ := scaleJPEG(sq, 640, 85)
 	return jpg, nil
-}
-
-// forgetAvatar faz a foto do chat ser buscada de novo na próxima vez.
-func (d *Daemon) forgetAvatar(chat string) {
-	if p, err := avatarMetaPath(chat); err == nil {
-		os.Remove(p)
-	}
 }

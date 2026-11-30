@@ -192,6 +192,16 @@ filtro.
   mensagens no disco e leva ao login. Desconectado pelo celular
   (`events.LoggedOut`) também cai no login, com aviso. (M)
 
+## 4. Fotos, status e recursos que faltam (29/11/2026)
+
+- [x] **Foto de perfil sempre atual**: `events.Picture` (a sua chega sem
+  `PictureID`), cache de 6 h que responde na hora e revalida em segundo
+  plano, `EvAvatar` para as TUIs, e limpeza das fotos trocadas há 7 dias.
+- [x] **Fotos de canais**: `GetNewsletterInfo` → `ThreadMeta.Preview` /
+  `Picture` (ponteiro). Só baixa por `DirectPath` absoluto com assinatura
+  (o host quem escolhe é o whatsmeow) ou por HTTPS em `*.whatsapp.net`;
+  fora disso ficam as iniciais. Falta conferir com a conta real.
+
 ## Fora do escopo
 
 - **Chamadas de voz/vídeo**, compartilhar tela, sala de espera,

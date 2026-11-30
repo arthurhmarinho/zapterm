@@ -29,6 +29,9 @@ func (m *model) onStatus(st ipc.Status) tea.Cmd {
 	if st.State == "logged_out" {
 		m.closeMe()
 	}
+	if st.State == "online" && was != "online" {
+		m.releaseAvatars(0) // sem conexão, aviso de foto trocada não chega
+	}
 	switch {
 	case st.State == "pairing" && was != "pairing":
 		// Entrou na tela de login: nada aberto por cima dela.

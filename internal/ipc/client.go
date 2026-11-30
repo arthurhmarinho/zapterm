@@ -141,7 +141,11 @@ func (cl *Client) loop() {
 		if f.Event != "" {
 			select {
 			case cl.events <- f:
-			default: // TUI atrasada perde evento; ela recarrega no próximo foco
+			default:
+				// Perder um evento deixaria a tela velha sem aviso: fecha a
+				// conexão, e a TUI reconecta e recarrega tudo.
+				cl.c.Close()
+				return
 			}
 			continue
 		}

@@ -35,20 +35,20 @@ func TestFalhaLiberaOJIDDepoisDoAtraso(t *testing.T) {
 	m := newModel(nil)
 	m.imgs.enabled = true
 	const jid = "5584@s.whatsapp.net"
-	m.avAsked[jid] = true
+	m.avAsked[jid] = time.Now()
 
 	_, cmd := m.Update(avatarFailedMsg{jid: jid})
 	if cmd == nil {
 		t.Fatal("falha não agendou a nova tentativa")
 	}
-	if !m.avAsked[jid] {
+	if _, ok := m.avAsked[jid]; !ok {
 		t.Fatal("liberou antes do atraso")
 	}
 	if m.avTries[jid] != 1 {
 		t.Fatalf("tentativas: %d", m.avTries[jid])
 	}
 	m.Update(avatarRetryMsg{jid: jid})
-	if m.avAsked[jid] {
+	if _, ok := m.avAsked[jid]; ok {
 		t.Fatal("o retry não liberou o JID")
 	}
 	// e o próximo quadro que mostra a foto enfileira o pedido
@@ -63,13 +63,13 @@ func TestFalhaLiberaOJIDDepoisDoAtraso(t *testing.T) {
 func TestSemFotoNaoTentaDeNovo(t *testing.T) {
 	m := newModel(nil)
 	const jid = "5584@s.whatsapp.net"
-	m.avAsked[jid] = true
+	m.avAsked[jid] = time.Now()
 	m.avTries[jid] = 3
 	_, cmd := m.Update(avatarMsg{jid: jid, media: nil})
 	if cmd != nil {
 		t.Fatal("resposta vazia agendou nova tentativa")
 	}
-	if !m.avAsked[jid] {
+	if _, ok := m.avAsked[jid]; !ok {
 		t.Fatal("resposta vazia liberou o JID")
 	}
 	if _, ok := m.avTries[jid]; ok {

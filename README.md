@@ -15,7 +15,8 @@ teclado, com o visual do WhatsApp Web e as cores do seu tema.
 
 ## O que ele faz
 
-- **Conversas:** lista com fotos de perfil, fixados, não lidas, filtros
+- **Conversas:** lista com fotos de perfil (inclusive de canais, trocadas na
+  hora em que a pessoa troca), fixados, não lidas, filtros
   (Tudo · Não lidas · Grupos · Canais · ☰ as listas do celular, como
   Favoritas), arquivadas e busca, inclusive no
   texto das mensagens (sem diferenciar acento e maiúscula), pulando para a

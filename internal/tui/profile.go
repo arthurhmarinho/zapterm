@@ -29,6 +29,11 @@ func (m *model) openProfile() tea.Cmd {
 		return nil
 	}
 	m.profileOpen, m.profile, m.gallery, m.memberSel = true, nil, nil, -1
+	return m.reloadProfile()
+}
+
+// reloadProfile pede de novo o perfil aberto, com o que há na tela até chegar.
+func (m *model) reloadProfile() tea.Cmd {
 	chat := m.active
 	var out ipc.Profile
 	return m.call(ipc.Request{Op: ipc.OpProfile, Chat: chat}, &out, func() tea.Msg { return profileMsg{&out} })

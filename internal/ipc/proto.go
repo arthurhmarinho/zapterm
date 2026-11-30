@@ -89,6 +89,7 @@ const (
 	EvPresence = "presence" // digitando, gravando, online, visto por último
 	EvOpen     = "open"     // abra este chat (clique na notificação)
 	EvPins     = "pins"     // mudaram as fixadas do chat (Data: o JID)
+	EvAvatar   = "avatar"   // foto de perfil mudou (AvatarChange): peça de novo
 	EvCleared  = "cleared"  // conversa limpa (Data: o JID): recarregue as mensagens
 )
 
@@ -197,6 +198,12 @@ type Chat struct {
 	Community         string `json:"community,omitempty"`
 	CommunityJID      string `json:"community_jid,omitempty"`
 	CommunityAnnounce bool   `json:"community_announce,omitempty"`
+}
+
+// AvatarChange diz de quem a foto mudou: o número e o LID da pessoa, quando
+// os dois são conhecidos, ou o JID do grupo ou canal.
+type AvatarChange struct {
+	JIDs []string `json:"jids"`
 }
 
 // Channel é um canal do diretório.
