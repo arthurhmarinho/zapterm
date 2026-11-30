@@ -20,16 +20,8 @@ import (
 func (d *Daemon) onChange(ctx context.Context, e *events.Message, live bool) bool {
 	chat := d.normalize(ctx, e.Info.Chat).String()
 
-	if pm := e.Message.GetProtocolMessage(); pm != nil {
-		target := pm.GetKey().GetID()
-		switch pm.GetType() {
-		case waE2E.ProtocolMessage_REVOKE:
-			d.applyUpdate(chat, target, "revoked", "", false, live)
-		case waE2E.ProtocolMessage_MESSAGE_EDIT:
-			if kind, text := describe(pm.GetEditedMessage()); kind != "" {
-				d.applyUpdate(chat, target, kind, text, true, live)
-			}
-		}
+	if e.Message.GetProtocolMessage() != nil {
+		d.receivedChange(ctx, e, live)
 		return true // mensagem de protocolo nunca aparece sozinha
 	}
 
@@ -81,19 +73,15 @@ func (d *Daemon) openReaction(ctx context.Context, e *events.Message) *waE2E.Rea
 	return r
 }
 
+// applyUpdate muda uma linha do próprio zapterm (a da chamada).
 func (d *Daemon) applyUpdate(chat, id, kind, text string, edited, live bool) {
 	ok, err := d.st.UpdateMessage(chat, id, kind, text, edited)
 	if err != nil {
 		d.log.Error("atualizando mensagem", "err", err)
 		return
 	}
-	if ok && live && chat == statusChat {
-		d.pushStatuses()
-		return
-	}
 	if ok && live {
-		d.pushUpdate(chat, id)
-		d.pushChat(chat)
+		d.pushChanged(chat, id)
 	}
 }
 

@@ -314,6 +314,7 @@ func (d *Daemon) postStatus(ctx context.Context, text, path string) error {
 	m.TS, m.Expires = resp.Timestamp.UnixMilli(), resp.Timestamp.Add(statusTTL).UnixMilli()
 	cache(resp.ID)
 	if _, err = d.st.SaveMessage(m, raw, true, false); err == nil {
+		d.applyPending(ctx, m.Chat, m.ID)
 		d.pushStatuses()
 	}
 	return err
@@ -333,6 +334,6 @@ func (d *Daemon) deleteStatus(ctx context.Context, id string) error {
 	if _, err := d.publishStatus(ctx, d.cli.BuildRevoke(types.StatusBroadcastJID, types.EmptyJID, id)); err != nil {
 		return err
 	}
-	d.applyUpdate(statusChat, id, "revoked", "", false, true)
+	d.applyRevoke(statusChat, id, true)
 	return nil
 }

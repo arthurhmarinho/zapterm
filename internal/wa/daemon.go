@@ -66,6 +66,9 @@ type Daemon struct {
 	groupInfoFn func(context.Context, types.JID) (*types.GroupInfo, error)
 	decReactFn  func(context.Context, *events.Message) (*waE2E.ReactionMessage, error)
 
+	changeMu  sync.Mutex                  // mudanças recebidas (authorize.go)
+	adminWait map[string][]waitingRemoval // remoções à espera de saber quem é admin
+
 	namesMu      sync.Mutex
 	namesPending map[types.JID]bool // nomes a avisar (junta as rajadas)
 	namesTimer   *time.Timer
@@ -185,6 +188,9 @@ func Run(ctx context.Context, opt Options) error {
 		}
 	}
 	defer d.cli.Disconnect()
+	if d.paired() {
+		go d.resumeChanges(ctx)
+	}
 	go d.purgeLoop(ctx)
 
 	<-ctx.Done()
@@ -428,6 +434,21 @@ func (d *Daemon) onMessage(ctx context.Context, e *events.Message, live bool) {
 		d.log.Error("gravando mensagem", "err", err)
 		return
 	}
+	if !isNew && historyEdit(e) {
+		// Edição vinda do histórico (do seu celular): o whatsmeow a entrega
+		// como mensagem com o ID do alvo.
+		d.changeMu.Lock()
+		if now, oldRaw, err := d.st.Message(m.Chat, m.ID); err == nil && !ownLine(now) {
+			d.applyEdit(now, oldRaw, e.Message, e.Info.Timestamp, live)
+		}
+		d.changeMu.Unlock()
+	}
+	if isNew && d.applyPending(ctx, m.Chat, m.ID) {
+		// Já tinha sido editada ou apagada antes de chegar.
+		if now, nowRaw, err := d.st.Message(m.Chat, m.ID); err == nil {
+			now.SenderName, m, raw = m.SenderName, now, nowRaw
+		}
+	}
 	if e.Info.ServerID != 0 {
 		_ = d.st.SetServerID(m.Chat, m.ID, int(e.Info.ServerID)) // canal: reagir e marcar visto
 	}
@@ -446,7 +467,9 @@ func (d *Daemon) onMessage(ctx context.Context, e *events.Message, live bool) {
 		d.setChatEphemeral(m.Chat, secs)
 	}
 	m.HasRaw = len(raw) > 0
-	m.MentionsMe = d.mentionsMe(e.Message)
+	if m.Kind != "revoked" {
+		m.MentionsMe = d.mentionsMe(e.Message)
+	}
 	one := []ipc.Message{m}
 	d.fillSenders(ctx, one)
 	d.fillMentions(ctx, one)
@@ -457,9 +480,16 @@ func (d *Daemon) onMessage(ctx context.Context, e *events.Message, live bool) {
 	d.srv.Broadcast(ipc.EvMessage, m)
 	d.ensureName(chat)
 	c := d.pushChat(m.Chat)
-	if !m.FromMe {
+	if !m.FromMe && m.Kind != "revoked" {
 		go d.notify(m, chat, c.Name)
 	}
+}
+
+// historyEdit: a mensagem do histórico é uma edição (ParseWebMessage troca o
+// ID pelo do alvo e deixa só o conteúdo).
+func historyEdit(e *events.Message) bool {
+	return e.SourceWebMsg != nil &&
+		unwrapContent(e.SourceWebMsg.GetMessage()).GetProtocolMessage().GetType() == waE2E.ProtocolMessage_MESSAGE_EDIT
 }
 
 func (d *Daemon) onHistory(ctx context.Context, e *events.HistorySync) {
@@ -618,7 +648,7 @@ func (d *Daemon) fillSenders(ctx context.Context, msgs []ipc.Message) {
 		if q := m.Quote; q != nil {
 			q.SenderName = d.senderLabel(ctx, q.Sender, cache)
 		}
-		if m.Kind != "text" && m.Kind != "other" {
+		if m.Kind != "text" && m.Kind != "other" && m.Kind != "revoked" {
 			m.Media = cachedMedia(m.ID)
 		}
 	}
@@ -1058,6 +1088,9 @@ func (d *Daemon) replyContext(chat, replyTo string) (*waE2E.ContextInfo, *ipc.Qu
 	if orig.Kind == ipc.KindSystem || orig.Kind == ipc.KindWaiting {
 		return nil, nil, errOwnLine
 	}
+	if orig.Kind == "revoked" {
+		return nil, nil, errRevoked
+	}
 	// O celular mostra a citação a partir de QuotedMessage. Com o
 	// protobuf original vai a mensagem exata (com miniatura, se for foto);
 	// sem ele (history sync antigo), vai só o texto.
@@ -1109,6 +1142,9 @@ func (d *Daemon) sendAndStore(ctx context.Context, jid types.JID, msg *waE2E.Mes
 		d.log.Error("gravando enviada", "err", err)
 	}
 	_ = d.st.SetStatus(m.Chat, []string{m.ID}, 1)
+	if d.applyPending(ctx, m.Chat, m.ID) {
+		defer d.pushChanged(m.Chat, m.ID) // mudou em outro aparelho antes de a resposta chegar
+	}
 	one := []ipc.Message{m}
 	d.fillSenders(ctx, one)
 	d.fillMentions(ctx, one)

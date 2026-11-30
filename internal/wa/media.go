@@ -150,6 +150,10 @@ func (d *Daemon) downloadMedia(ctx context.Context, chat, id string) (*ipc.Media
 	if err := os.WriteFile(md.Path, data, 0o600); err != nil {
 		return nil, err
 	}
+	if m, _, err := d.st.Message(chat, id); err == nil && m.Kind == "revoked" {
+		d.dropMedia(chat, id) // apagada enquanto baixava
+		return nil, errRevoked
+	}
 	if v := msg.GetVideoMessage(); v != nil && v.GetGifPlayback() {
 		// GIF do WhatsApp é um MP4 curto: vira quadros para animar no kitty.
 		if err := gifFrames(md.Path, base, md); err != nil {

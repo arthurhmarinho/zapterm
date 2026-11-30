@@ -124,6 +124,9 @@ func (d *Daemon) transcribe(ctx context.Context, chat, id string) (string, error
 	if err := d.st.SetTranscript(chat, id, text); err != nil {
 		return "", err
 	}
+	if m, _, err := d.st.Message(chat, id); err == nil && m.Kind == "revoked" {
+		return "", errRevoked // apagado enquanto era transcrito
+	}
 	d.pushUpdate(chat, id)
 	return text, nil
 }

@@ -45,10 +45,15 @@ func (d *Daemon) onUndecryptable(ctx context.Context, e *events.UndecryptableMes
 	if err != nil || !isNew {
 		return // já avisado, ou a mensagem já está aqui
 	}
+	if d.applyPending(ctx, m.Chat, m.ID) {
+		if now, _, err := d.st.Message(m.Chat, m.ID); err == nil {
+			m.Kind, m.Text = now.Kind, now.Text // já apagada
+		}
+	}
 	d.srv.Broadcast(ipc.EvMessage, m)
 	d.ensureName(chat)
 	c := d.pushChat(m.Chat)
-	if !m.FromMe {
+	if !m.FromMe && m.Kind != "revoked" {
 		go d.notify(m, chat, c.Name)
 	}
 }
@@ -63,6 +68,7 @@ func (d *Daemon) fillPending(ctx context.Context, m ipc.Message, raw []byte) boo
 	if !ok {
 		return false
 	}
+	d.applyPending(ctx, m.Chat, m.ID) // editada enquanto era esperada
 	d.pushUpdate(m.Chat, m.ID)
 	d.pushChat(m.Chat)
 	return true
@@ -94,16 +100,20 @@ func ownLine(m ipc.Message) bool {
 	return m.Kind == ipc.KindSystem || strings.HasPrefix(m.ID, "call-")
 }
 
-var errOwnLine = errors.New("essa linha não é uma mensagem")
+var (
+	errOwnLine = errors.New("essa linha não é uma mensagem")
+	errRevoked = errors.New("essa mensagem foi apagada")
+)
 
 // lineOpAllowed recusa agir sobre linhas de sistema (e, para encaminhar, sobre
-// o que ainda não chegou).
+// o que ainda não chegou) e usar o conteúdo de uma mensagem apagada.
 func (d *Daemon) lineOpAllowed(req ipc.Request) error {
 	chat := req.Chat
 	switch req.Op {
-	case ipc.OpForward:
+	case ipc.OpForward, ipc.OpSendSticker:
 		chat = req.SrcChat
-	case ipc.OpReact, ipc.OpRevoke, ipc.OpEdit, ipc.OpPin, ipc.OpKeep, ipc.OpStar, ipc.OpDeleteMe, ipc.OpPollVote, ipc.OpEventRSVP:
+	case ipc.OpReact, ipc.OpRevoke, ipc.OpEdit, ipc.OpPin, ipc.OpKeep, ipc.OpStar, ipc.OpDeleteMe, ipc.OpPollVote, ipc.OpEventRSVP,
+		ipc.OpMedia, ipc.OpTranscribe:
 	default:
 		return nil
 	}
@@ -113,6 +123,21 @@ func (d *Daemon) lineOpAllowed(req ipc.Request) error {
 	}
 	if m.Kind == ipc.KindSystem || m.Kind == ipc.KindWaiting && req.Op != ipc.OpDeleteMe {
 		return errOwnLine
+	}
+	if m.Kind == "revoked" {
+		switch req.Op {
+		case ipc.OpRevoke, ipc.OpDeleteMe, ipc.OpStar: // apagar a linha e tirar a estrela
+		case ipc.OpPin:
+			if req.Seconds > 0 {
+				return errRevoked
+			}
+		case ipc.OpKeep:
+			if req.Text == "1" {
+				return errRevoked
+			}
+		default:
+			return errRevoked
+		}
 	}
 	return nil
 }

@@ -138,6 +138,15 @@ var migrations = []string{
 	`DELETE FROM chats WHERE jid = 'status@broadcast';`,
 	// 20: pessoas com os status silenciados no celular.
 	`CREATE TABLE status_mutes (jid TEXT PRIMARY KEY);`,
+	// 21: instante da última edição; mudanças que chegam antes da mensagem; e
+	// as já apagadas perdem o conteúdo que tinha ficado.
+	`ALTER TABLE messages ADD COLUMN edit_ts INTEGER NOT NULL DEFAULT 0;
+	 CREATE TABLE pending_changes (
+		chat TEXT NOT NULL, target TEXT NOT NULL, event TEXT NOT NULL, raw_chat TEXT NOT NULL,
+		sender TEXT NOT NULL, sender_alt TEXT NOT NULL DEFAULT '', from_me INTEGER NOT NULL DEFAULT 0,
+		ts INTEGER NOT NULL, added INTEGER NOT NULL, msg BLOB,
+		PRIMARY KEY (chat, target, event, sender));
+	 UPDATE messages SET raw = NULL, quote_id = '', quote_sender = '', quote_text = '' WHERE kind = 'revoked';`,
 }
 
 func migrate(db *sql.DB) error {
@@ -277,7 +286,7 @@ func (s *Store) SaveMessage(m ipc.Message, raw []byte, isGroup, incUnread bool) 
 		// agora chegou com ele, guarda: a mídia passa a ter miniatura e
 		// download. Nada mais muda.
 		if len(raw) > 0 {
-			if _, err := tx.Exec(`UPDATE messages SET raw = ? WHERE chat = ? AND id = ? AND raw IS NULL`,
+			if _, err := tx.Exec(`UPDATE messages SET raw = ? WHERE chat = ? AND id = ? AND raw IS NULL AND kind != 'revoked'`,
 				raw, m.Chat, m.ID); err != nil {
 				return false, err
 			}
@@ -692,6 +701,7 @@ func (s *Store) DeleteChat(chat string) error {
 	for _, q := range []string{
 		`DELETE FROM reactions WHERE chat = ?`, `DELETE FROM poll_votes WHERE chat = ?`,
 		`DELETE FROM receipts WHERE chat = ?`, `DELETE FROM pins WHERE chat = ?`,
+		`DELETE FROM pending_changes WHERE chat = ?`,
 		`DELETE FROM messages WHERE chat = ?`, `DELETE FROM chats WHERE jid = ?`,
 	} {
 		if _, err := tx.Exec(q, chat); err != nil {
@@ -1045,16 +1055,17 @@ func (s *Store) Message(chat, id string) (ipc.Message, []byte, error) {
 	return m, raw, err
 }
 
-// UpdateMessage troca tipo e texto de uma mensagem (edição ou remoção) e,
+// UpdateMessage troca tipo e texto de uma mensagem (as linhas de chamada) e,
 // se ela for a última do chat, a prévia da lista também. Devolve false se a
-// mensagem não existe no banco.
+// mensagem não existe no banco ou foi apagada. Edição e remoção de verdade:
+// EditMessage e RevokeMessage.
 func (s *Store) UpdateMessage(chat, id, kind, text string, edited bool) (bool, error) {
 	tx, err := s.db.Begin()
 	if err != nil {
 		return false, err
 	}
 	defer tx.Rollback()
-	res, err := tx.Exec(`UPDATE messages SET kind = ?, text = ?, edited = ? WHERE chat = ? AND id = ?`,
+	res, err := tx.Exec(`UPDATE messages SET kind = ?, text = ?, edited = ? WHERE chat = ? AND id = ? AND kind != 'revoked'`,
 		kind, text, edited, chat, id)
 	if err != nil {
 		return false, err
@@ -1062,17 +1073,8 @@ func (s *Store) UpdateMessage(chat, id, kind, text string, edited bool) (bool, e
 	if n, _ := res.RowsAffected(); n == 0 {
 		return false, tx.Commit()
 	}
-	var m ipc.Message
-	var isGroup bool
-	err = tx.QueryRow(`SELECT m.sender_name, m.from_me, m.ts, c.is_group FROM messages m
-		JOIN chats c ON c.jid = m.chat WHERE m.chat = ? AND m.id = ?`, chat, id).
-		Scan(&m.SenderName, &m.FromMe, &m.TS, &isGroup)
-	if err == nil {
-		m.Chat, m.Text = chat, text
-		if _, err := tx.Exec(`UPDATE chats SET last_text = ? WHERE jid = ? AND last_ts = ?`,
-			preview(m, isGroup), chat, m.TS); err != nil {
-			return false, err
-		}
+	if err := updatePreview(tx, chat, id, text); err != nil {
+		return false, err
 	}
 	return true, tx.Commit()
 }
@@ -1352,9 +1354,11 @@ func (s *Store) SetReaction(chat, msgID, sender, emoji string, ts int64) error {
 		_, err := s.db.Exec(`DELETE FROM reactions WHERE chat = ? AND msg_id = ? AND sender = ?`, chat, msgID, sender)
 		return err
 	}
-	_, err := s.db.Exec(`INSERT INTO reactions (chat, msg_id, sender, emoji, ts) VALUES (?, ?, ?, ?, ?)
+	// Mensagem apagada não ganha reação.
+	_, err := s.db.Exec(`INSERT INTO reactions (chat, msg_id, sender, emoji, ts) SELECT ?, ?, ?, ?, ?
+		WHERE NOT EXISTS (SELECT 1 FROM messages WHERE chat = ? AND id = ? AND kind = 'revoked')
 		ON CONFLICT (chat, msg_id, sender) DO UPDATE SET emoji = excluded.emoji, ts = excluded.ts
-		WHERE excluded.ts >= reactions.ts`, chat, msgID, sender, emoji, ts)
+		WHERE excluded.ts >= reactions.ts`, chat, msgID, sender, emoji, ts, chat, msgID)
 	return err
 }
 
@@ -1501,8 +1505,10 @@ func (s *Store) GroupCommunity(group string) (jid, name string, isDefault bool) 
 // ---------- transcrições ----------
 
 func (s *Store) SetTranscript(chat, id, text string) error {
-	_, err := s.db.Exec(`INSERT INTO transcripts (chat, id, text) VALUES (?, ?, ?)
-		ON CONFLICT (chat, id) DO UPDATE SET text = excluded.text`, chat, id, text)
+	// O áudio pode ter sido apagado enquanto era transcrito.
+	_, err := s.db.Exec(`INSERT INTO transcripts (chat, id, text) SELECT ?, ?, ?
+		WHERE NOT EXISTS (SELECT 1 FROM messages WHERE chat = ? AND id = ? AND kind = 'revoked')
+		ON CONFLICT (chat, id) DO UPDATE SET text = excluded.text`, chat, id, text, chat, id)
 	return err
 }
 
