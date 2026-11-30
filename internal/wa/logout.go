@@ -87,6 +87,7 @@ func (d *Daemon) logout(ctx context.Context) error {
 
 // afterLogout: estado, barra, presença e saída do daemon.
 func (d *Daemon) afterLogout() {
+	d.forgetDrafts()
 	d.setStatus("logged_out")
 	d.clearUnreadWidget()
 	availMu.Lock()
@@ -94,6 +95,19 @@ func (d *Daemon) afterLogout() {
 	availMu.Unlock()
 	d.notif.reset()
 	d.exitSoon()
+}
+
+// forgetDrafts apaga os rascunhos da conta que saiu (a TUI aberta apaga os
+// dela ao saber; esta cobre não haver nenhuma).
+func (d *Daemon) forgetDrafts() {
+	d.mu.Lock()
+	me := d.status.Me
+	d.mu.Unlock()
+	if user, _, _ := strings.Cut(me, "@"); user != "" {
+		if f, err := paths.Drafts(user); err == nil {
+			_ = os.Remove(f)
+		}
+	}
 }
 
 // exitSoon cancela o Run depois de exitDelay.

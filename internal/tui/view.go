@@ -225,7 +225,7 @@ func (m *model) View() tea.View {
 		}
 	case m.meOpen && m.form == nil:
 		// tela Eu: sem cursor
-	case m.active != "":
+	case m.active != "" && m.cantWrite() == "":
 		if c := m.input.Cursor(); c != nil {
 			c.Position.X += g.chatX + 4 // borda, espaço e prompt
 			c.Position.Y += g.inputY + 1
@@ -297,7 +297,11 @@ func (m *model) viewList(g geometry) string {
 		}
 		rows = append(rows, paint("  "+strings.Join(tabs, "  "), cBgList, w))
 	}
-	rows = append(rows, blank(cBgList, w, 1))
+	if m.searchQuery() != "" && m.offset < len(m.list) && m.isContactEntry(m.list[m.offset]) {
+		rows = append(rows, paint("  "+sText2.Render("Contatos"), cBgList, w)) // a seção passa do topo
+	} else {
+		rows = append(rows, blank(cBgList, w, 1))
+	}
 
 	// Linha "Arquivadas"
 	if g.archRowY >= 0 {
@@ -315,7 +319,11 @@ func (m *model) viewList(g geometry) string {
 	for i := m.offset; i < min(len(m.list), m.offset+g.listRows); i++ {
 		c := m.list[i]
 		sel := i == m.cursor && (m.focus == paneList || c.JID == m.active)
-		rows = append(rows, renderChatItem(c, w, sel, m.bigAvatar(c.JID, c.Name), m.typingText(c.JID, false), m.draftText(c.JID)))
+		item := renderChatItem(c, w, sel, m.bigAvatar(c.JID, c.Name), m.typingText(c.JID, false), m.draftText(c.JID))
+		if i+1 < len(m.list) && m.contactsHead(i+1) {
+			item = withSection(item, "Contatos", w)
+		}
+		rows = append(rows, item)
 	}
 	if len(m.list) == 0 {
 		msg := "Nenhuma conversa aqui"
@@ -325,6 +333,25 @@ func (m *model) viewList(g geometry) string {
 		rows = append(rows, paint("  "+sText2.Render(msg), cBgList, w))
 	}
 	return fitHeight(strings.Join(rows, "\n"), cBgList, w, g.footerY)
+}
+
+// withSection escreve o nome da próxima seção no divisor do item.
+func withSection(item, name string, w int) string {
+	lines := strings.Split(item, "\n")
+	last := len(lines) - 1
+	lead := ansi.Truncate(lines[last], 1+avatarCols+2, "")
+	label := "── " + sText2.Render(name) + " "
+	rest := strings.Repeat("─", max(0, w-1-avatarCols-3-lipgloss.Width(label)))
+	lines[last] = paint(lead+"\x1b[m"+fg(cDivider).Render(label)+fg(cDivider).Render(rest), cBgList, w)
+	return strings.Join(lines, "\n")
+}
+
+func upperFirst(s string) string {
+	r := []rune(s)
+	if len(r) == 0 {
+		return s
+	}
+	return strings.ToUpper(string(r[:1])) + string(r[1:])
 }
 
 // chipLabels devolve os rótulos das pílulas e onde cada uma começa.
@@ -552,6 +579,17 @@ func (m *model) viewExtra(g geometry) string {
 // acento quando há texto, resposta ou anexo em andamento.
 func (m *model) viewInput(g geometry) string {
 	fieldW := g.fieldW
+	if reason := m.cantWrite(); reason != "" {
+		// Grupo só de admins: a caixa explica em vez de aceitar texto.
+		lines := make([]string, max(1, m.input.Height()))
+		for i := range lines {
+			lines[i] = strings.Repeat(" ", fieldW+8)
+		}
+		t := ansi.Truncate(upperFirst(reason), fieldW+8, "…")
+		lines[0] = sText2.Italic(true).Render(t) + strings.Repeat(" ", max(0, fieldW+8-ansi.StringWidth(t)))
+		return lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).BorderForeground(cDivider).Padding(0, 1).
+			Render(strings.Join(lines, "\n"))
+	}
 	lines := strings.Split(m.input.View(), "\n")
 	for i, l := range lines {
 		prefix := "  "
@@ -759,10 +797,11 @@ func (m *model) viewHelp() string {
 	}{
 		{"Navegar", [][2]string{
 			{"↑ ↓", "chats na lista, ou mensagens na conversa"}, {"tab", "troca entre lista e conversa"},
-			{"pgup pgdn", "rolar a conversa"}, {keyFor("search"), "pesquisar conversa"},
+			{"pgup pgdn", "rolar a conversa"}, {keyFor("search"), "pesquisar conversa, contato da agenda ou texto"},
 			{"ctrl+f", "procurar nesta conversa (enter/↑ mais antigo, ↓ mais novo)"},
 			{"tipo: data:", "filtros da busca: tipo:pdf, tipo:foto, data:12/10, antes:/depois:, data:hoje"},
-			{keyFor("status"), "seção Status (ou clique em Status no título): ↑/↓ pessoa, ←/→ status, r responde, n texto, f foto/vídeo, v quem viu, alt+d apaga o seu"},
+			{keyFor("status"), "seção Status (ou clique no título): ↑/↓ pessoa, ←/→ status, r responde, n texto, f foto/vídeo"},
+			{"v  alt+d", "no seu status: quem viu / apagar para todos"},
 			{"alt+g", "central de mídia: fotos, vídeos, docs, links e áudios de todas as conversas"},
 			{"alt+↑ alt+↓", "conversa de cima / de baixo"}, {"alt+n", "próxima conversa com não lidas"},
 			{"alt+1…6", "filtros (Tudo, Não lidas, Grupos, Canais, ★ favoritas, ☰ listas do celular)"}, {keyFor("archived"), "arquivadas"},
@@ -777,7 +816,7 @@ func (m *model) viewHelp() string {
 		}},
 		{"Chat", [][2]string{
 			{keyFor("profile"), "perfil do contato ou grupo: foto, recado, participantes, mídia (ou clique no cabeçalho)"},
-			{keyFor("me"), "Eu: sua foto, nome, recado, privacidade, novo grupo/canal e desconectar (ou clique na sua foto no topo)"},
+			{keyFor("me"), "Eu: sua foto (trocar, tirar), nome, recado, privacidade, novo grupo/canal e desconectar (ou clique na sua foto no topo)"},
 			{"alt+e no perfil", "administrar o grupo: nome, descrição, foto, adicionar, permissões, pedidos"},
 			{keyFor("chat_menu"), "menu do chat: fixar, arquivar, silenciar, marcar como lida (ou botão direito na lista)"},
 		}},

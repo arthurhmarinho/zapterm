@@ -90,6 +90,15 @@ type model struct {
 	attach     *attachment
 	drafts     map[string]draft // o que ficou escrito em cada conversa
 
+	draftSaved map[string]string // rascunhos como estão no arquivo
+	draftsOf   string            // conta de que eles são
+	draftTick  bool              // gravação marcada
+
+	contacts    []ipc.Chat                // agenda, sem conversa (busca)
+	contactsAt  time.Time                 // quando foi pedida
+	groupStates map[string]ipc.GroupState // só admins? você é um?
+	msgsLoaded  bool                      // as mensagens da conversa já vieram
+
 	// Seletor de figurinhas (ctrl+s)
 	picking   bool
 	stickers  []ipc.Sticker
@@ -261,6 +270,7 @@ func Run() error {
 	}
 	defer func() { m.cli.Close() }()
 	_, err = tea.NewProgram(m).Run()
+	m.persistDrafts()
 	m.cleanupAudio()
 	m.imgs.cleanup()
 	return err
@@ -403,6 +413,9 @@ func reconnect() tea.Cmd {
 // próximo quadro vai mostrar e manda ao kitty as imagens novas.
 func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	_, cmd := m.update(msg)
+	if d := m.scheduleDrafts(); d != nil {
+		cmd = tea.Batch(cmd, d)
+	}
 	m.prepareAvatars()
 	if m.w > 0 {
 		// Desenha o painel agora, para as transmissões das fotos dele saírem
@@ -480,6 +493,10 @@ func (m *model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			// pode cair na caixa da conversa escondida.
 			return m, m.onStatusPicked(droppedFiles(msg.Content))
 		}
+		if reason := m.cantWrite(); reason != "" && !m.searching {
+			m.setFlash(reason)
+			return m, nil
+		}
 		// Arquivo arrastado para o kitty chega como o caminho colado.
 		if files := droppedFiles(msg.Content); len(files) > 0 && m.active != "" && !m.searching {
 			m.setAttachments(files)
@@ -497,6 +514,9 @@ func (m *model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, cmd
 
 	case pasteTextMsg:
+		if m.cantWrite() != "" {
+			return m, nil
+		}
 		m.input.InsertString(string(msg))
 		m.layout()
 		return m, nil
@@ -647,6 +667,24 @@ func (m *model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.onPairCode(string(msg))
 		return m, nil
 
+	case draftSaveMsg:
+		m.draftTick = false
+		m.persistDrafts()
+		return m, nil
+	case contactsMsg:
+		m.contacts = msg.list
+		m.applyFilter()
+		return m, nil
+	case groupStateMsg:
+		if m.groupStates == nil {
+			m.groupStates = map[string]ipc.GroupState{}
+		}
+		m.groupStates[msg.chat] = msg.state
+		m.layout()
+		return m, nil
+	case mePhotoMsg:
+		m.confirmMePhoto(msg.path)
+		return m, nil
 	case groupPhotoMsg:
 		return m, m.call(ipc.Request{Op: ipc.OpGroupSet, Chat: msg.chat, Text: "photo", Options: []string{msg.path}}, nil,
 			func() tea.Msg { return groupChangedMsg{chat: msg.chat, done: "foto do grupo trocada"} })
@@ -785,7 +823,7 @@ func (m *model) reloadAll() tea.Cmd {
 	cmds := []tea.Cmd{m.loadChats(), m.loadStatus(), m.syncViewing(), m.reloadGallery()}
 	if m.active != "" {
 		m.gap, m.msgSel = false, -1 // as mensagens recarregam do fim
-		cmds = append(cmds, m.loadMessages(m.active, 0), m.loadPins(m.active), m.loadAdmin(m.active))
+		cmds = append(cmds, m.loadMessages(m.active, 0), m.loadPins(m.active), m.loadAdmin(m.active), m.loadGroupState(m.active))
 	}
 	cmds = append(cmds, m.loadStatuses())
 	if m.tab == tabStarred {
@@ -911,6 +949,7 @@ func (m *model) onMessages(msg msgsMsg) tea.Cmd {
 	if msg.chat != m.active {
 		return nil
 	}
+	m.msgsLoaded = true
 	if !msg.older {
 		m.msgs = msg.msgs
 		m.noMoreOld = len(msg.msgs) < pageSize
@@ -977,7 +1016,7 @@ func (m *model) open(c ipc.Chat) tea.Cmd {
 	m.profileOpen, m.profile, m.gallery = false, nil, nil
 	m.saveDraft()
 	m.active, m.activeChat = c.JID, c
-	m.msgs = nil
+	m.msgs, m.msgsLoaded = nil, false
 	m.msgSel, m.selAnchor = -1, -1
 	m.mention, m.voting, m.finding = mentionState{}, nil, nil
 	m.unreadCount, m.unreadID = c.Unread, ""
@@ -986,7 +1025,7 @@ func (m *model) open(c ipc.Chat) tea.Cmd {
 	m.layout()
 	m.refreshMessages(true)
 	m.pins, m.pinIdx = nil, 0
-	cmds := []tea.Cmd{m.loadMessages(c.JID, 0), stop, m.loadPins(c.JID), m.loadAdmin(c.JID)}
+	cmds := []tea.Cmd{m.loadMessages(c.JID, 0), stop, m.loadPins(c.JID), m.loadAdmin(c.JID), m.loadGroupState(c.JID)}
 	if c.Unread > 0 {
 		cmds = append(cmds, m.markRead(c.JID))
 	}
@@ -1401,6 +1440,7 @@ func (m *model) applyFilter() {
 			for _, i := range fuzzyChats(q, m.chats) {
 				list = append(list, m.chats[i])
 			}
+			list = append(list, m.contactEntries(q)...)
 		}
 		if q == m.hitsQuery {
 			list = append(list, m.hitEntries()...)
@@ -1462,6 +1502,7 @@ func (m *model) startSearch() {
 	m.focus = paneList
 	m.input.Blur()
 	m.search.Focus()
+	m.contactsAt = time.Time{} // pede a agenda de novo no primeiro caractere
 }
 
 // stopSearch sai da busca; clear também apaga o texto e volta à lista.
@@ -1603,7 +1644,11 @@ func (m *model) refreshMessages(toBottom bool) {
 	case m.active == "":
 		content, m.spans = "", nil
 	case len(m.msgs) == 0:
-		content = paint(sText2.Render("\n  Carregando…"), cBgChat, w)
+		text := "\n  Carregando…"
+		if m.msgsLoaded {
+			text = "\n  Nenhuma mensagem ainda"
+		}
+		content = paint(sText2.Render(text), cBgChat, w)
 		m.spans = nil
 	default:
 		sel := -2 // sem destaque fora do painel da conversa

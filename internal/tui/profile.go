@@ -382,9 +382,10 @@ func (m *model) onGroupEvent(data json.RawMessage) tea.Cmd {
 	delete(m.members, chat)
 	if chat != m.active {
 		delete(m.admins, chat)
+		delete(m.groupStates, chat)
 		return nil
 	}
-	cmds := []tea.Cmd{m.loadAdmin(chat)}
+	cmds := []tea.Cmd{m.loadAdmin(chat), m.loadGroupState(chat)}
 	if m.profileOpen {
 		cmds = append(cmds, m.reloadProfile())
 	}

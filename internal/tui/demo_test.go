@@ -1273,12 +1273,12 @@ func TestTelaEu(t *testing.T) {
 	for i := 0; i < 10; i++ {
 		key(tea.KeyDown)
 	}
-	if m.meSel != 6 {
-		t.Fatalf("↓ parou em %d, esperava o último (6)", m.meSel)
+	if m.meSel != 7 {
+		t.Fatalf("↓ parou em %d, esperava o último (7)", m.meSel)
 	}
 
 	// Privacidade abre o menu com as 7 configurações; Visto por último → Ninguém.
-	m.meSel = 2
+	m.meSel = 3
 	key(tea.KeyEnter)
 	if m.popup == nil || len(m.popup.opts) != len(privacyItems) || len(m.popup.opts) != 7 {
 		t.Fatalf("menu de privacidade: %+v", m.popup)
@@ -1291,7 +1291,7 @@ func TestTelaEu(t *testing.T) {
 		t.Fatalf("submenu: %+v", m.popup)
 	}
 	runCmd(m, m.keyPopup("3"))
-	m.meSel = 2
+	m.meSel = 3
 	key(tea.KeyEnter)
 	if !strings.Contains(eu(m), "Visto por último: Ninguém") {
 		t.Error("a privacidade não mudou")
@@ -1341,7 +1341,7 @@ func TestTelaEuPeloCliqueNoTopo(t *testing.T) {
 	}
 	_ = eu(m) // desenha uma vez para saber onde estão os itens
 	// Clique em "Novo canal" abre o formulário.
-	runCmd(m, m.onClick(tea.MouseClickMsg{X: g.chatX + 8, Y: m.meItemsY + 4, Button: tea.MouseLeft}))
+	runCmd(m, m.onClick(tea.MouseClickMsg{X: g.chatX + 8, Y: m.meItemsY + 5, Button: tea.MouseLeft}))
 	if m.form == nil || m.form.title != "Novo canal" {
 		t.Fatalf("clique em Novo canal: meSel %d form %v", m.meSel, m.form)
 	}
@@ -1355,14 +1355,14 @@ func TestTelaEuPeloCliqueNoTopo(t *testing.T) {
 
 func TestEuAbreExplorarCanaisENovoGrupo(t *testing.T) {
 	m, _ := abreEu(t)
-	m.meSel = 5 // Explorar canais
+	m.meSel = 6 // Explorar canais
 	runCmd(m, m.onKey(tea.KeyPressMsg{Code: tea.KeyEnter}))
 	if m.meOpen || m.chans == nil {
 		t.Fatalf("Explorar canais: meOpen %v chans %v", m.meOpen, m.chans)
 	}
 	m.chans = nil
 	runCmd(m, m.onKey(tea.KeyPressMsg{Code: 'y', Mod: tea.ModAlt}))
-	m.meSel = 3 // Novo grupo
+	m.meSel = 4 // Novo grupo
 	runCmd(m, m.onKey(tea.KeyPressMsg{Code: tea.KeyEnter}))
 	if m.meOpen || m.newGroup == nil || !m.searching {
 		t.Fatal("Novo grupo não abriu a escolha das pessoas")
@@ -1372,7 +1372,7 @@ func TestEuAbreExplorarCanaisENovoGrupo(t *testing.T) {
 func TestDesconectarPelaTelaEu(t *testing.T) {
 	m, srv := abreEu(t)
 	key := func(c rune) { runCmd(m, m.onKey(tea.KeyPressMsg{Code: c})) }
-	m.meSel = 6
+	m.meSel = 7
 	key(tea.KeyEnter)
 	if m.popup == nil || !strings.Contains(m.popup.title, "Desconectar este computador?") ||
 		!strings.Contains(m.popup.title, "As mensagens ficam guardadas aqui.") {
@@ -1390,7 +1390,7 @@ func TestDesconectarPelaTelaEu(t *testing.T) {
 		t.Fatalf("o padrão devia ser Cancelar: %+v", got)
 	}
 	// Confirmando, o daemon recebe OpLogout.
-	m.meSel = 6
+	m.meSel = 7
 	key(tea.KeyEnter)
 	runCmd(m, m.keyPopup("1"))
 	if got := demo.LastSent(srv); got.Op != ipc.OpLogout {
@@ -1441,7 +1441,7 @@ func TestCriarEAdministrarGrupo(t *testing.T) {
 
 	// Eu → Novo grupo: marca Marina e Diego, alt+enter, nome, enter.
 	runCmd(m, m.onKey(tea.KeyPressMsg{Code: 'y', Mod: tea.ModAlt}))
-	m.meSel = 3
+	m.meSel = 4
 	runCmd(m, m.onKey(tea.KeyPressMsg{Code: tea.KeyEnter}))
 	if m.newGroup == nil || !m.searching {
 		t.Fatal("Novo grupo não abriu a escolha das pessoas")

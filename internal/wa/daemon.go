@@ -60,6 +60,11 @@ type Daemon struct {
 	sendFn     func(context.Context, types.JID, *waE2E.Message) (whatsmeow.SendResponse, error)
 	uploadFn   func(context.Context, []byte, whatsmeow.MediaType) (whatsmeow.UploadResponse, error)
 	audienceFn func(context.Context) ([]types.StatusPrivacy, error)
+	photoFn    func(context.Context, types.JID, []byte) (string, error)
+	showFn     func(chat, title, body, icon string, replaces uint32, extra ...string) (uint32, error)
+
+	groupInfoFn func(context.Context, types.JID) (*types.GroupInfo, error)
+	decReactFn  func(context.Context, *events.Message) (*waE2E.ReactionMessage, error)
 
 	namesMu      sync.Mutex
 	namesPending map[types.JID]bool // nomes a avisar (junta as rajadas)
@@ -842,6 +847,10 @@ func (d *Daemon) handle(conn uint64, req ipc.Request) (res any, err error) {
 		return d.sendContact(ctx, req.Chat, req.Msg, req.Text)
 	case ipc.OpAmAdmin:
 		return d.amAdmin(ctx, req.Chat)
+	case ipc.OpGroupState:
+		return d.groupState(ctx, req.Chat)
+	case ipc.OpContacts:
+		return d.contacts(ctx)
 	case ipc.OpGroupByLink:
 		return d.groupByLink(ctx, req.Text)
 	case ipc.OpJoinLink:

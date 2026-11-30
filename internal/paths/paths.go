@@ -43,6 +43,9 @@ func Lock() (string, error) { return inData("daemon.lock") }
 // Log é o arquivo de log do daemon.
 func Log() (string, error) { return inData("daemon.log") }
 
+// Drafts guarda os rascunhos de uma conta (só o número dela).
+func Drafts(user string) (string, error) { return inData("drafts-" + user + ".json") }
+
 func inData(name string) (string, error) {
 	dir, err := DataDir()
 	if err != nil {

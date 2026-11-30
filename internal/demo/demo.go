@@ -168,6 +168,13 @@ func (d *server) handle(_ uint64, req ipc.Request) (any, error) {
 		return nil, nil
 	case ipc.OpAmAdmin:
 		return strings.HasSuffix(req.Chat, "@g.us"), nil
+	case ipc.OpGroupState: // Vendas e trocas: só admins escrevem
+		return ipc.GroupState{Announce: req.Chat == "120000000000000005@g.us"}, nil
+	case ipc.OpContacts:
+		return []ipc.Chat{
+			{JID: "5511900000021@s.whatsapp.net", Name: "Tia Lúcia", Kind: "dm", LastStatus: -1},
+			{JID: "5511900000022@s.whatsapp.net", Name: "Mário Encanador", Kind: "dm", LastStatus: -1},
+		}, nil
 	case ipc.OpGroupByLink:
 		return ipc.GroupPreview{Name: "Corrida de domingo", Topic: "5 km no parque", Members: 42, JID: "120000000000000009@g.us"}, nil
 	case ipc.OpJoinLink:
@@ -347,6 +354,10 @@ func (d *server) handle(_ uint64, req ipc.Request) (any, error) {
 				d.me.Name = req.Options[0]
 			case k == "about":
 				d.me.About = req.Options[0]
+			case k == "photo":
+				if d.me.Photo = nil; req.Options[0] != "" {
+					d.me.Photo = demoPhoto()
+				}
 			case strings.HasPrefix(k, "privacy:"):
 				d.me.Privacy[strings.TrimPrefix(k, "privacy:")] = req.Options[0]
 			}

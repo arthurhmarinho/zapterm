@@ -21,8 +21,14 @@ type pairCodeMsg string
 func (m *model) onStatus(st ipc.Status) tea.Cmd {
 	was := m.status
 	m.status, m.pair, m.note = st.State, st.Pair, st.Note
+	if st.State == "logged_out" || st.State == "pairing" && was != "pairing" {
+		m.forgetDrafts()
+	}
 	if st.Me != "" {
 		m.me, m.myName = st.Me, st.Name
+		if st.State != "logged_out" {
+			m.loadDrafts()
+		}
 	} else if st.State == "pairing" {
 		m.me, m.myName = "", ""
 	}

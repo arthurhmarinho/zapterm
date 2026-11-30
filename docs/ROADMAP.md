@@ -212,6 +212,24 @@ filtro.
   (`msgFields`), `UndecryptableMessage` ("aguardando"), aviso de bloqueio
   temporário e de versão velha. Dois testes de guarda: todo evento e todo
   campo de `waE2E.Message` do whatsmeow têm destino declarado.
+- [x] **Contatos da agenda na busca** (`GetAllContacts`, sem conversa ainda).
+- [x] **Trocar e tirar a sua foto** na tela Eu (`SetGroupPhoto` com
+  `types.EmptyJID`: o `request.go` omite o target vazio).
+- [x] **Grupo só de admins**: caixa bloqueada com explicação, atualiza com
+  `GroupInfo`.
+- [x] **Notificação de reação** às suas mensagens e **reação cifrada** dos
+  avisos de comunidade (`DecryptReaction`).
+- [x] **Rascunho persiste** entre execuções, um arquivo por conta.
+
+### Pendentes
+- [ ] **Mandar GIF** (já na leva 2: busca via Giphy/Tenor, precisa de chave).
+- [ ] **Grupos em comum** no perfil do contato.
+- [ ] **Filtro `de:`** na busca (mensagens de uma pessoa).
+- [ ] **Lista de bloqueados** na tela Eu.
+- [ ] **Painel de chamadas** (histórico das recebidas e perdidas).
+- [ ] **Perfil comercial** (horário, endereço, catálogo).
+- [ ] **Temporárias por padrão** para conversas novas.
+- [ ] **Silenciar status pelo zapterm** (hoje respeita o do celular).
 
 ## Fora do escopo
 

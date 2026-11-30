@@ -102,6 +102,8 @@ func (d *Daemon) setMe(ctx context.Context, key, value string) error {
 		d.mu.Unlock()
 		d.setStatus(state) // avisa as TUIs do nome novo
 		return nil
+	case key == "photo":
+		return d.setMyPhoto(ctx, value)
 	case key == "about":
 		value = strings.TrimSpace(value)
 		if len([]rune(value)) > 139 {

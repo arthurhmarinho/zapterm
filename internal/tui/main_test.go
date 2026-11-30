@@ -3,6 +3,7 @@ package tui
 import (
 	"os"
 	"testing"
+	"time"
 )
 
 // Os testes não tocam o cache de quem roda (recentes de emoji, gravações,
@@ -15,6 +16,7 @@ func TestMain(m *testing.M) {
 	for _, v := range []string{"XDG_CACHE_HOME", "XDG_DATA_HOME", "XDG_CONFIG_HOME"} {
 		os.Setenv(v, dir)
 	}
+	draftSaveDelay = 5 * time.Millisecond
 	code := m.Run()
 	os.RemoveAll(dir)
 	os.Exit(code)

@@ -32,13 +32,20 @@ teclado, com o visual do WhatsApp Web e as cores do seu tema.
   digita) e ver as menções em destaque; menção a você notifica mesmo em
   grupo silenciado.
   Quem entra, sai, vira admin ou muda o grupo aparece numa linha discreta
-  (não conta como não lida nem notifica).
+  (não conta como não lida nem notifica). Em grupo só de admins a caixa de
+  escrita fica bloqueada e diz por quê.
+- **Rascunhos:** o texto que ficou em cada conversa continua lá quando você
+  fecha e abre de novo (`~/.local/share/zapterm/drafts-<número>.json`, só seu
+  usuário lê); some ao enviar e ao desconectar.
+- **Reações:** "Fulano reagiu ❤️ à sua mensagem" notifica, respeitando
+  silenciado, arquivado, conversa em foco e `notify_preview`.
 - **Nada some calado:** mensagens de empresa (botões, listas, produtos,
   pedidos), convites de grupo (`ctrl+o` entra), pagamentos e outros tipos
   aparecem como texto ou marcador; o que ainda não deu para decifrar fica como
   "aguardando esta mensagem" até chegar.
 - **Organizar:** fixar, arquivar, silenciar e marcar como lida pelo
-  próprio zapterm (sincroniza com o celular); nova conversa digitando um
+  próprio zapterm (sincroniza com o celular); a busca (`ctrl+p`) também acha
+  os contatos da agenda sem conversa; nova conversa digitando um
   número na busca.
 - **Mídia no terminal:** fotos, figurinhas (inclusive animadas) e
   miniaturas de vídeo dentro do balão, pelo protocolo gráfico do kitty.
@@ -75,7 +82,7 @@ teclado, com o visual do WhatsApp Web e as cores do seu tema.
   Links e Áudios, separadas por mês; `ctrl+g` mostra o item na conversa.
   Mídia antiga sem prévia é pedida de novo ao seu celular.
 - **Eu** (`alt+y` ou clique na sua foto no topo): uma tela com a sua foto,
-  nome, número e recado e as opções: trocar nome e recado, privacidade da
+  nome, número e recado e as opções: trocar nome, recado e foto (ou tirar a foto), privacidade da
   conta (visto por último, online, foto, status, confirmação de leitura, quem
   te põe em grupos, chamadas de desconhecidos), novo grupo, novo canal,
   explorar canais e **Desconectar**. Desconectar tira este computador de
@@ -289,7 +296,7 @@ O mouse também funciona (clique, botão direito para o menu da mensagem ou do c
 | `alt+m` | menu do chat: fixar, arquivar, silenciar, marcar como (não) lida, mensagens temporárias, bloquear, sair do grupo, limpar (guarda as favoritas) e apagar conversa (ou botão direito) |
 | `alt+i` | perfil do contato ou grupo (ou clique no cabeçalho) |
 | `alt+r` | seção Status: ver, responder (`r`), publicar texto (`n`) ou foto/vídeo (`f`) |
-| `alt+y` | Eu: sua foto, nome, recado, privacidade, novo grupo/canal e desconectar (ou clique na sua foto no topo) |
+| `alt+y` | Eu: sua foto (ver, trocar, tirar), nome, recado, privacidade, novo grupo/canal e desconectar (ou clique na sua foto no topo) |
 | `@` | marcar alguém num grupo |
 | `ctrl+v` | colar print para enviar |
 | `alt+f` ou o clipe | menu de anexar: foto ou vídeo, arquivo, figurinha, enquete, evento, contato |

@@ -33,7 +33,14 @@ func (d *Daemon) onChange(ctx context.Context, e *events.Message, live bool) boo
 		return true // mensagem de protocolo nunca aparece sozinha
 	}
 
-	if r := e.Message.GetReactionMessage(); r != nil {
+	r := e.Message.GetReactionMessage()
+	if enc := e.Message.GetEncReactionMessage(); enc != nil {
+		// Avisos de comunidade: a reação vem cifrada com o segredo da mensagem.
+		if r = d.openReaction(ctx, e); r == nil {
+			return true
+		}
+	}
+	if r != nil {
 		sender := d.normalize(ctx, e.Info.Sender).String()
 		if e.Info.IsFromMe {
 			sender = d.me()
@@ -47,10 +54,31 @@ func (d *Daemon) onChange(ctx context.Context, e *events.Message, live bool) boo
 			d.log.Error("gravando reação", "err", err)
 		} else if live {
 			d.pushUpdate(chat, target)
+			if !e.Info.IsFromMe && r.GetText() != "" {
+				go d.notifyReaction(chat, target, sender, e.Info.PushName, r.GetText())
+			}
 		}
 		return true
 	}
 	return false
+}
+
+// openReaction decifra a reação de um grupo de avisos; nil se não deu (sem o
+// segredo da mensagem, por exemplo).
+func (d *Daemon) openReaction(ctx context.Context, e *events.Message) *waE2E.ReactionMessage {
+	dec := d.decReactFn
+	if dec == nil {
+		dec = d.cli.DecryptReaction
+	}
+	r, err := dec(ctx, e)
+	if err != nil {
+		d.log.Debug("reação cifrada", "err", err)
+		return nil
+	}
+	if r.GetKey() == nil {
+		r.Key = e.Message.GetEncReactionMessage().GetTargetMessageKey()
+	}
+	return r
 }
 
 func (d *Daemon) applyUpdate(chat, id, kind, text string, edited, live bool) {

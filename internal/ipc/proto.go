@@ -37,6 +37,8 @@ const (
 	OpSendEvent   = "send_event"   // evento: Text nome, Before início (unix ms), Options [descrição, local]
 	OpSendContact = "send_contact" // contato: Msg o JID da pessoa, Text o nome
 	OpAmAdmin     = "am_admin"     // você é admin do grupo Chat? (bool)
+	OpGroupState  = "group_state"  // o grupo Chat é só de admins? você é um? (GroupState)
+	OpContacts    = "contacts"     // quem está na agenda e não tem conversa ([]Chat)
 	OpGroupByLink = "group_link"   // dados do grupo de um link de convite (Text); GroupPreview
 	OpJoinLink    = "join_link"    // entra no grupo do link (Text); devolve o JID
 	OpGroupMember = "group_member" // Text "promote|demote|remove" no participante Msg (JID cru) do grupo Chat
@@ -76,7 +78,7 @@ const (
 	OpSubGroups   = "sub_groups"   // grupos da comunidade do grupo Chat ([]SubGroup)
 	OpLists       = "lists"        // listas do celular ([]List)
 	OpMe          = "me"           // seu nome, número, recado e privacidade (Me)
-	OpSetMe       = "set_me"       // Text "name", "about" ou "privacy:<tipo>"; Options[0] o valor novo
+	OpSetMe       = "set_me"       // Text "name", "about", "photo" (arquivo; "" tira) ou "privacy:<tipo>"; Options[0] o valor novo
 	OpLogout      = "logout"       // desconecta este computador do WhatsApp (some de Aparelhos conectados) e encerra o daemon; as mensagens ficam
 	OpPairPhone   = "pair_phone"   // sem sessão: pede o código de 8 letras para o número Text (só dígitos); devolve o código
 )
@@ -378,6 +380,12 @@ type Profile struct {
 	Note        string          `json:"note,omitempty"`   // aviso (ex.: saiu do grupo)
 	IAmAdmin    bool            `json:"i_am_admin,omitempty"`
 	Group       *GroupSettings  `json:"group,omitempty"`
+}
+
+// GroupState: se dá para escrever no grupo.
+type GroupState struct {
+	Announce bool `json:"announce,omitempty"` // só admins mandam mensagem
+	Admin    bool `json:"admin,omitempty"`    // você é admin
 }
 
 // GroupSettings: as permissões do grupo, para o menu de admin.

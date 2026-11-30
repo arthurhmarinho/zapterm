@@ -144,6 +144,13 @@ func (m *model) onKey(k tea.KeyPressMsg) tea.Cmd {
 		}
 	}
 	switch s {
+	case "ctrl+s", "ctrl+t", "alt+f", "ctrl+v", "ctrl+r", "alt+e", "ctrl+up":
+		if reason := m.cantWrite(); reason != "" {
+			m.setFlash(reason)
+			return nil
+		}
+	}
+	switch s {
 	case "alt+v":
 		m.cycleSpeed()
 		return nil
@@ -348,6 +355,13 @@ func (m *model) onKey(k tea.KeyPressMsg) tea.Cmd {
 		}
 	}
 
+	// Grupo só de admins: nada se escreve (reagir, copiar e navegar seguem).
+	if reason := m.cantWrite(); reason != "" {
+		if k.Text != "" {
+			m.setFlash(reason)
+		}
+		return nil
+	}
 	// Todo o resto é texto.
 	var cmd tea.Cmd
 	before := m.input.Value()
@@ -465,12 +479,19 @@ func (m *model) keySearch(k tea.KeyPressMsg) tea.Cmd {
 	if m.search.Value() != before {
 		m.cursor, m.offset = 0, 0
 		m.applyFilter()
-		return tea.Batch(cmd, m.scheduleSearch())
+		return tea.Batch(cmd, m.scheduleSearch(), m.loadContacts())
 	}
 	return cmd
 }
 
 func (m *model) onEnter() tea.Cmd {
+	if reason := m.cantWrite(); reason != "" {
+		if c, ok := m.selected(); ok && m.focus == paneList {
+			return m.open(c)
+		}
+		m.setFlash(reason)
+		return nil
+	}
 	text := strings.TrimSpace(m.input.Value())
 	if e := m.editing; e != nil {
 		m.editing = nil
@@ -501,6 +522,7 @@ func (m *model) onEnter() tea.Cmd {
 	}
 	m.replyTo, m.msgSel = nil, -1
 	m.input.Reset()
+	m.persistDrafts() // enviado: o rascunho sai do arquivo já
 	m.layout()
 	// Mandar a mensagem já encerra o "digitando" do outro lado.
 	m.typingChat, m.typingSentAt = "", time.Time{}
@@ -628,6 +650,10 @@ func (m *model) onClick(c tea.MouseClickMsg) tea.Cmd {
 		m.setSel(i)
 	case y >= g.inputY:
 		m.focus = paneChat
+		if reason := m.cantWrite(); reason != "" {
+			m.setFlash(reason)
+			return nil
+		}
 		// Botões dentro da caixa: figurinha e clipe.
 		switch {
 		case abs(x-g.stickerBtnX) <= 1:

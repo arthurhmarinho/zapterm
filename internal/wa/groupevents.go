@@ -75,6 +75,7 @@ func (d *Daemon) groupChanged(chat string) {
 	membersMu.Unlock()
 	adminMu.Lock()
 	delete(adminCache, chat)
+	adminGen[chat]++
 	adminMu.Unlock()
 	d.srv.Broadcast(ipc.EvGroup, chat)
 }

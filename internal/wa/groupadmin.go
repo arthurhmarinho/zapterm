@@ -24,42 +24,14 @@ import (
 
 var (
 	adminMu    sync.Mutex
-	adminCache = map[string]struct {
-		at    time.Time
-		admin bool
-	}{}
+	adminCache = map[string]adminEntry{}
+	adminGen   = map[string]uint64{} // sobe a cada mudança no grupo
 )
 
-// amAdmin diz se você é admin do grupo (guarda por 10 minutos).
+// amAdmin diz se você é admin do grupo.
 func (d *Daemon) amAdmin(ctx context.Context, chat string) (bool, error) {
-	adminMu.Lock()
-	if c, ok := adminCache[chat]; ok && time.Since(c.at) < 10*time.Minute {
-		adminMu.Unlock()
-		return c.admin, nil
-	}
-	adminMu.Unlock()
-	jid, err := types.ParseJID(chat)
-	if err != nil || jid.Server != types.GroupServer {
-		return false, nil
-	}
-	info, err := d.cli.GetGroupInfo(ctx, jid)
-	if err != nil {
-		return false, err
-	}
-	me, myLID := d.cli.Store.ID, d.cli.Store.GetLID()
-	admin := false
-	for _, p := range info.Participants {
-		if me != nil && (p.JID.User == me.User || p.PhoneNumber.User == me.User || p.JID.User == myLID.User) {
-			admin = p.IsAdmin || p.IsSuperAdmin
-		}
-	}
-	adminMu.Lock()
-	adminCache[chat] = struct {
-		at    time.Time
-		admin bool
-	}{time.Now(), admin}
-	adminMu.Unlock()
-	return admin, nil
+	st, err := d.groupState(ctx, chat)
+	return st.Admin, err
 }
 
 // adminRevoke apaga para todos a mensagem de outra pessoa (só admin). Nos

@@ -30,6 +30,35 @@ func (m *model) loadAdmin(chat string) tea.Cmd {
 	return m.call(ipc.Request{Op: ipc.OpAmAdmin, Chat: chat}, &out, func() tea.Msg { return adminMsg{chat, out} })
 }
 
+type groupStateMsg struct {
+	chat  string
+	state ipc.GroupState
+}
+
+// loadGroupState pergunta se dá para escrever no grupo. Sem resposta, deixa:
+// quem recusa é o WhatsApp.
+func (m *model) loadGroupState(chat string) tea.Cmd {
+	if !strings.HasSuffix(chat, "@g.us") {
+		return nil
+	}
+	cli := m.cli
+	return func() tea.Msg {
+		var out ipc.GroupState
+		if cli.Call(ipc.Request{Op: ipc.OpGroupState, Chat: chat}, &out) != nil {
+			return nil
+		}
+		return groupStateMsg{chat, out}
+	}
+}
+
+// cantWrite diz por que não dá para escrever na conversa aberta ("" = dá).
+func (m *model) cantWrite() string {
+	if s := m.groupStates[m.active]; s.Announce && !s.Admin {
+		return "só admins mandam mensagens neste grupo"
+	}
+	return ""
+}
+
 // openInviteMenu: o que fazer com o link de convite do grupo aberto.
 func (m *model) openInviteMenu() tea.Cmd {
 	chat := m.active

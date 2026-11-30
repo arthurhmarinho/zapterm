@@ -110,10 +110,7 @@ func TestMudancaNoGrupoEsqueceOsParticipantes(t *testing.T) {
 	members[chat] = membersCache{at: time.Now(), list: []ipc.Member{{Name: "velho"}}}
 	membersMu.Unlock()
 	adminMu.Lock()
-	adminCache[chat] = struct {
-		at    time.Time
-		admin bool
-	}{time.Now(), true}
+	adminCache[chat] = adminEntry{time.Now(), ipc.GroupState{Admin: true}}
 	adminMu.Unlock()
 	d.onEvent(&events.GroupInfo{JID: grupoJID, Timestamp: time.Now(), Demote: []types.JID{euJID}})
 	membersMu.Lock()
