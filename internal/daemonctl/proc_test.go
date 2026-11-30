@@ -1,0 +1,228 @@
+package daemonctl
+
+import (
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"net"
+	"os"
+	"os/exec"
+	"os/signal"
+	"path/filepath"
+	"strings"
+	"syscall"
+	"testing"
+	"time"
+
+	"github.com/arthurhmarinho/zapterm/internal/buildinfo"
+	"github.com/arthurhmarinho/zapterm/internal/ipc"
+	"github.com/arthurhmarinho/zapterm/internal/paths"
+)
+
+// O próprio binário de teste faz de daemon quando chamado com "daemon" (é como
+// Start o chama): nada do zapterm de verdade roda aqui.
+func TestMain(m *testing.M) {
+	if len(os.Args) > 1 && os.Args[1] == "daemon" {
+		daemonDeTeste(os.Getenv("ZAPTERM_TEST_DAEMON"))
+		return
+	}
+	dir, err := os.MkdirTemp("", "zapterm-test-ctl")
+	if err != nil {
+		panic(err)
+	}
+	for _, v := range []string{"XDG_CACHE_HOME", "XDG_DATA_HOME", "XDG_CONFIG_HOME", "XDG_RUNTIME_DIR"} {
+		os.Setenv(v, dir)
+	}
+	code := m.Run()
+	os.RemoveAll(dir)
+	os.Exit(code)
+}
+
+// daemonDeTeste: "novo" responde como a versão atual, "antigo" não conhece
+// hello nem shutdown, "outra" é de outra versão, "morre" sai na hora.
+func daemonDeTeste(modo string) {
+	if modo == "morre" {
+		os.Exit(3)
+	}
+	fim := make(chan os.Signal, 1)
+	signal.Notify(fim, syscall.SIGTERM)
+	versao := buildinfo.V()
+	if modo == "outra" {
+		versao = "v0.0.1"
+	}
+	srv, err := ipc.Listen(paths.Socket(), func(_ uint64, r ipc.Request) (any, error) {
+		switch {
+		case modo == "antigo":
+			return nil, fmt.Errorf("operação desconhecida: %q", r.Op)
+		case r.Op == ipc.OpHello:
+			return ipc.Hello{Version: versao, Proto: ipc.ProtoVersion, PID: os.Getpid()}, nil
+		case r.Op == ipc.OpShutdown:
+			time.AfterFunc(50*time.Millisecond, func() { fim <- syscall.SIGTERM })
+		}
+		return nil, nil
+	}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	if err != nil {
+		os.Exit(4)
+	}
+	go srv.Serve()
+	select {
+	case <-fim:
+	case <-time.After(20 * time.Second): // nunca sobra
+	}
+	srv.Close()
+}
+
+func preparar(t *testing.T) string {
+	t.Helper()
+	sock := filepath.Join(t.TempDir(), "z.sock")
+	t.Setenv("ZAPTERM_SOCKET", sock)
+	t.Setenv("ZAPTERM_TEST_DAEMON", "novo") // o que Start sobe
+	t.Cleanup(func() { _ = Stop() })
+	return sock
+}
+
+// subir põe no ar um daemon do modo dado, em outro processo.
+func subir(t *testing.T, modo string) *exec.Cmd {
+	t.Helper()
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(exe, "daemon")
+	cmd.Env = append(os.Environ(), "ZAPTERM_TEST_DAEMON="+modo)
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	saiu := make(chan struct{})
+	go func() { cmd.Wait(); close(saiu) }()
+	t.Cleanup(func() { cmd.Process.Kill(); <-saiu })
+	for range 100 {
+		if c, err := ipc.Dial(paths.Socket()); err == nil {
+			c.Close()
+			return cmd
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	t.Fatal("o daemon de teste não subiu")
+	return nil
+}
+
+func pid(t *testing.T, c *ipc.Client) int {
+	t.Helper()
+	p, err := c.PeerPID()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+func TestConnectUsaTrocaOuSobe(t *testing.T) {
+	for modo, mesmo := range map[string]bool{"novo": true, "outra": false, "antigo": false} {
+		t.Run(modo, func(t *testing.T) {
+			preparar(t)
+			velho := subir(t, modo)
+			c, stale, err := Connect()
+			if err != nil || stale {
+				t.Fatalf("%v %v", stale, err)
+			}
+			defer c.Close()
+			if got := pid(t, c) == velho.Process.Pid; got != mesmo {
+				t.Fatalf("mesmo daemon: %v", got)
+			}
+			if h, err := c.Hello(); err != nil || h.Version != buildinfo.V() {
+				t.Fatalf("%+v %v", h, err)
+			}
+		})
+	}
+	t.Run("nenhum", func(t *testing.T) {
+		preparar(t)
+		c, _, err := Connect()
+		if err != nil {
+			t.Fatal(err)
+		}
+		c.Close()
+	})
+	t.Run("socket órfão", func(t *testing.T) {
+		sock := preparar(t)
+		ln, err := net.Listen("unix", sock)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ln.(*net.UnixListener).SetUnlinkOnClose(false)
+		ln.Close()
+		c, _, err := Connect()
+		if err != nil {
+			t.Fatal(err)
+		}
+		c.Close()
+	})
+}
+
+func TestDaemonQueSaiLogo(t *testing.T) {
+	preparar(t)
+	t.Setenv("ZAPTERM_TEST_DAEMON", "morre")
+	inicio := time.Now()
+	_, _, err := Connect()
+	if err == nil || !strings.Contains(err.Error(), "saiu logo ao subir") || time.Since(inicio) > 5*time.Second {
+		t.Fatalf("%v", err)
+	}
+}
+
+func TestParar(t *testing.T) {
+	preparar(t)
+	if err := Stop(); !errors.Is(err, ErrNotRunning) {
+		t.Fatalf("%v", err)
+	}
+	for _, modo := range []string{"novo", "outra", "antigo"} {
+		subir(t, modo)
+		if err := Stop(); err != nil {
+			t.Fatalf("%s: %v", modo, err)
+		}
+		if _, err := ipc.Dial(paths.Socket()); err == nil {
+			t.Fatalf("%s continua no ar", modo)
+		}
+	}
+}
+
+// Quem atende é este processo: nunca manda sinal a si mesmo.
+func TestNaoMataASiMesmo(t *testing.T) {
+	sock := preparar(t)
+	srv, err := ipc.Listen(sock, func(uint64, ipc.Request) (any, error) { return nil, errors.New("operação desconhecida") },
+		slog.New(slog.NewTextHandler(io.Discard, nil)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer srv.Close()
+	go srv.Serve()
+	c, err := ipc.Dial(sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	if got := Reconcile(c); got != Keep {
+		t.Fatalf("%d", got)
+	}
+}
+
+func TestTrava(t *testing.T) {
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
+	if lockHeld() {
+		t.Fatal("sem arquivo")
+	}
+	p, _ := paths.Lock()
+	f, err := os.Create(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	if lockHeld() {
+		t.Fatal("arquivo solto")
+	}
+	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX); err != nil {
+		t.Fatal(err)
+	}
+	if !lockHeld() {
+		t.Fatal("travado e não viu")
+	}
+}

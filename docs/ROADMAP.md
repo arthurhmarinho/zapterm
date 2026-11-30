@@ -222,6 +222,9 @@ filtro.
 - [x] **Rascunho persiste** entre execuções, um arquivo por conta.
 
 ### Pendentes
+- [ ] **Checar permissão em grupos** para fixar, salvar temporária e mudar o
+  prazo das temporárias: o que chega ainda vale sem conferir se quem mandou
+  podia (a checagem de edição e remoção é a `mayChange`).
 - [ ] **Mandar GIF** (já na leva 2: busca via Giphy/Tenor, precisa de chave).
 - [ ] **Grupos em comum** no perfil do contato.
 - [ ] **Filtro `de:`** na busca (mensagens de uma pessoa).
