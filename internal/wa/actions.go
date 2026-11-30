@@ -56,7 +56,7 @@ func (d *Daemon) revoke(ctx context.Context, chat, id string) error {
 	if m.Kind == "revoked" {
 		return nil
 	}
-	if _, err := d.cli.SendMessage(ctx, jid, d.cli.BuildRevoke(jid, types.EmptyJID, id)); err != nil {
+	if _, err := d.sendMessage(ctx, jid, d.cli.BuildRevoke(jid, types.EmptyJID, id)); err != nil {
 		return err
 	}
 	d.applyUpdate(chat, id, "revoked", "", false, true)
@@ -79,7 +79,7 @@ func (d *Daemon) edit(ctx context.Context, chat, id, text string) error {
 	if text == m.Text {
 		return nil
 	}
-	if _, err := d.cli.SendMessage(ctx, jid, d.cli.BuildEdit(jid, id, &waE2E.Message{Conversation: proto.String(text)})); err != nil {
+	if _, err := d.sendMessage(ctx, jid, d.cli.BuildEdit(jid, id, &waE2E.Message{Conversation: proto.String(text)})); err != nil {
 		return err
 	}
 	d.applyUpdate(chat, id, "text", text, true, true)
@@ -231,6 +231,10 @@ func (d *Daemon) removeLocal(chat, msgID string) {
 	}
 	if err := d.st.DeleteMessage(chat, msgID); err != nil {
 		d.log.Warn("apagando para mim", "err", err)
+		return
+	}
+	if chat == statusChat {
+		d.pushStatuses()
 		return
 	}
 	d.srv.Broadcast(ipc.EvUpdate, ipc.Message{ID: msgID, Chat: chat, Kind: "deleted"})

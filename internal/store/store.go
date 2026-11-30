@@ -42,6 +42,14 @@ CREATE TABLE IF NOT EXISTS messages (
 CREATE INDEX IF NOT EXISTS messages_chat_ts ON messages (chat, ts);
 `
 
+// StatusChat é a "conversa" em que os status (stories) ficam guardados. Ela
+// nunca tem linha em chats: status não é conversa.
+const StatusChat = "status@broadcast"
+
+// listable é a regra única do que aparece como conversa: teve atividade, não
+// está trancada no celular e não é a dos status.
+const listable = `last_ts > 0 AND locked = 0 AND jid != '` + StatusChat + `'`
+
 // migrations rodam em ordem; PRAGMA user_version guarda quantas já rodaram.
 var migrations = []string{
 	// 1: citação e protobuf original. raw é o waE2E.Message serializado; só
@@ -126,6 +134,8 @@ var migrations = []string{
 	 CREATE TABLE community_groups (grp TEXT PRIMARY KEY, parent TEXT NOT NULL, is_default INTEGER NOT NULL DEFAULT 0);`,
 	// 18: transcrição local dos áudios (whisper.cpp).
 	`CREATE TABLE transcripts (chat TEXT NOT NULL, id TEXT NOT NULL, text TEXT NOT NULL, PRIMARY KEY (chat, id));`,
+	// 19: status não é conversa: tira a linha fantasma (as mensagens ficam).
+	`DELETE FROM chats WHERE jid = 'status@broadcast';`,
 }
 
 func migrate(db *sql.DB) error {
@@ -273,6 +283,9 @@ func (s *Store) SaveMessage(m ipc.Message, raw []byte, isGroup, incUnread bool) 
 		return false, tx.Commit()
 	}
 
+	if m.Chat == StatusChat {
+		return true, tx.Commit() // status não cria conversa
+	}
 	unread := 0
 	if incUnread {
 		unread = 1
@@ -295,6 +308,9 @@ func (s *Store) SaveMessage(m ipc.Message, raw []byte, isGroup, incUnread bool) 
 
 // UpsertChat registra nome e não lidas vindos do history sync.
 func (s *Store) UpsertChat(jid, name string, isGroup bool, lastTS int64, unread int) error {
+	if jid == StatusChat {
+		return nil
+	}
 	_, err := s.db.Exec(`INSERT INTO chats (jid, name, is_group, last_ts, unread)
 		VALUES (?, ?, ?, ?, ?)
 		ON CONFLICT (jid) DO UPDATE SET
@@ -357,9 +373,7 @@ func (s *Store) Chat(jid string) (ipc.Chat, error) {
 // centenas de conversas vazias (contatos com quem você nunca falou ou que
 // foram apagadas), sem timestamp; essas ficam de fora.
 func (s *Store) Chats() ([]ipc.Chat, error) {
-	// Trancadas no celular ficam escondidas aqui também.
-	rows, err := s.db.Query(`SELECT ` + chatCols + ` FROM chats WHERE last_ts > 0 AND locked = 0
-		AND jid != 'status@broadcast' ORDER BY last_ts DESC`)
+	rows, err := s.db.Query(`SELECT ` + chatCols + ` FROM chats WHERE ` + listable + ` ORDER BY last_ts DESC`)
 	if err != nil {
 		return nil, err
 	}
@@ -373,6 +387,13 @@ func (s *Store) Chats() ([]ipc.Chat, error) {
 		out = append(out, c)
 	}
 	return out, rows.Err()
+}
+
+// Listable diz se a conversa aparece na lista (a mesma regra de Chats).
+func (s *Store) Listable(jid string) bool {
+	var n int
+	_ = s.db.QueryRow(`SELECT count(*) FROM chats WHERE jid = ? AND `+listable, jid).Scan(&n)
+	return n > 0
 }
 
 // galleryWhere: filtro SQL de cada aba da galeria.
@@ -1047,6 +1068,9 @@ func (s *Store) SetExpiries(exp map[[2]string]int64) error {
 
 // SetLocked marca a conversa como trancada (escondida) ou não.
 func (s *Store) SetLocked(jid string, locked bool) error {
+	if jid == StatusChat {
+		return nil
+	}
 	// A trava pode chegar antes do histórico criar a conversa.
 	_, err := s.db.Exec(`INSERT INTO chats (jid, locked) VALUES (?, ?)
 		ON CONFLICT (jid) DO UPDATE SET locked = excluded.locked`, jid, locked)
@@ -1062,6 +1086,9 @@ func (s *Store) IsLocked(jid string) bool {
 // SetEphemeral grava o prazo das mensagens temporárias da conversa
 // (segundos; 0 desliga). Devolve true se mudou.
 func (s *Store) SetEphemeral(jid string, secs int) (bool, error) {
+	if jid == StatusChat {
+		return false, nil
+	}
 	res, err := s.db.Exec(`INSERT INTO chats (jid, ephemeral) VALUES (?, ?)
 		ON CONFLICT (jid) DO UPDATE SET ephemeral = excluded.ephemeral
 		WHERE chats.ephemeral != excluded.ephemeral`, jid, secs)
@@ -1093,6 +1120,25 @@ func (s *Store) SetStatus(chat string, ids []string, status int) error {
 	_, err := s.db.Exec(`UPDATE messages SET status = MAX(status, ?)
 		WHERE chat = ? AND from_me = 1 AND id IN (`+strings.Join(marks, ",")+`)`, args...)
 	return err
+}
+
+// MarkStatusSeen marca como vistos os status dos outros (os seus usam Status
+// para os recibos). Devolve quantos ainda não estavam vistos.
+func (s *Store) MarkStatusSeen(ids []string) (int, error) {
+	if len(ids) == 0 {
+		return 0, nil
+	}
+	args := []any{StatusChat}
+	for _, id := range ids {
+		args = append(args, id)
+	}
+	res, err := s.db.Exec(`UPDATE messages SET status = 3 WHERE chat = ? AND from_me = 0 AND status < 3
+		AND id IN (?`+strings.Repeat(", ?", len(ids)-1)+`)`, args...)
+	if err != nil {
+		return 0, err
+	}
+	n, _ := res.RowsAffected()
+	return int(n), nil
 }
 
 // FavoriteSticker é uma figurinha da biblioteca do celular: o suficiente

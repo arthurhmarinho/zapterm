@@ -15,6 +15,10 @@ import (
 // ---------- recibos (tracinhos) ----------
 
 func (d *Daemon) onReceipt(ctx context.Context, e *events.Receipt) {
+	if isStatusJID(e.Chat) {
+		d.onStatusReceipt(ctx, e)
+		return
+	}
 	chat := d.normalize(ctx, e.Chat).String()
 	// Recibo de leitura vindo de você mesmo = você leu em outro aparelho (o
 	// celular). Chega como "read" comum (ou "read-self", se o tracinho azul
@@ -35,21 +39,29 @@ func (d *Daemon) onReceipt(ctx context.Context, e *events.Receipt) {
 		return
 	}
 	// Recibo de cada pessoa, para "Dados da mensagem".
-	status := map[types.ReceiptType]int{types.ReceiptTypeDelivered: 2, types.ReceiptTypeRead: 3, types.ReceiptTypePlayed: 4}[e.Type]
+	status := receiptStatus(e.Type)
 	if status > 0 {
 		user := d.normalize(ctx, e.Sender.ToNonAD()).String()
 		for _, id := range e.MessageIDs {
 			_ = d.st.AddReceipt(chat, id, user, status, e.Timestamp.UnixMilli())
 		}
 	}
-	switch e.Type {
-	case types.ReceiptTypeDelivered:
-		d.setMsgStatus(chat, e.MessageIDs, 2)
-	case types.ReceiptTypeRead:
-		d.setMsgStatus(chat, e.MessageIDs, 3)
-	case types.ReceiptTypePlayed:
-		d.setMsgStatus(chat, e.MessageIDs, 4)
+	if status > 0 {
+		d.setMsgStatus(chat, e.MessageIDs, status)
 	}
+}
+
+// receiptStatus traduz o recibo para Message.Status (0 = não conta).
+func receiptStatus(t types.ReceiptType) int {
+	switch t {
+	case types.ReceiptTypeDelivered:
+		return 2
+	case types.ReceiptTypeRead:
+		return 3
+	case types.ReceiptTypePlayed:
+		return 4
+	}
+	return 0
 }
 
 // setMsgStatus grava e avisa as TUIs. Em grupo basta um participante para

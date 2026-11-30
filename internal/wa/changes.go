@@ -59,6 +59,10 @@ func (d *Daemon) applyUpdate(chat, id, kind, text string, edited, live bool) {
 		d.log.Error("atualizando mensagem", "err", err)
 		return
 	}
+	if ok && live && chat == statusChat {
+		d.pushStatuses()
+		return
+	}
 	if ok && live {
 		d.pushUpdate(chat, id)
 		d.pushChat(chat)
@@ -157,7 +161,7 @@ func (d *Daemon) react(ctx context.Context, chat, msgID, emoji string) error {
 			return err
 		}
 	}
-	if _, err := d.cli.SendMessage(ctx, chatJID, d.cli.BuildReaction(chatJID, sender, msgID, emoji)); err != nil {
+	if _, err := d.sendMessage(ctx, chatJID, d.cli.BuildReaction(chatJID, sender, msgID, emoji)); err != nil {
 		return err
 	}
 	if err := d.st.SetReaction(chat, msgID, d.me(), emoji, time.Now().UnixMilli()); err != nil {

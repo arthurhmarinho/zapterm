@@ -164,7 +164,7 @@ func (d *Daemon) eventRSVP(ctx context.Context, chat, msgID, answer string) erro
 	msg := &waE2E.Message{EncEventResponseMessage: &waE2E.EncEventResponseMessage{
 		EventCreationMessageKey: key, EncPayload: ct, EncIV: iv,
 	}}
-	if _, err := d.cli.SendMessage(ctx, jid, msg); err != nil {
+	if _, err := d.sendMessage(ctx, jid, msg); err != nil {
 		return err
 	}
 	if d.saveRSVP(chat, msgID, d.me(), r, time.Now().UnixMilli()) {

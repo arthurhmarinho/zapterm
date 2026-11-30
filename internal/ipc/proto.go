@@ -90,6 +90,7 @@ const (
 	EvOpen     = "open"     // abra este chat (clique na notificação)
 	EvPins     = "pins"     // mudaram as fixadas do chat (Data: o JID)
 	EvAvatar   = "avatar"   // foto de perfil mudou (AvatarChange): peça de novo
+	EvStatuses = "statuses" // os status mudaram: recarregue (OpStatuses)
 	EvCleared  = "cleared"  // conversa limpa (Data: o JID): recarregue as mensagens
 )
 

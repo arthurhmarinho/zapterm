@@ -55,6 +55,12 @@ type Daemon struct {
 	avatars        *avatars
 	desk           *desktop // servidor de notificações (D-Bus); nil sem sessão gráfica
 	cfg            config.Config
+
+	// sendFn troca o envio nos testes; nil = o whatsmeow.
+	sendFn func(context.Context, types.JID, *waE2E.Message) (whatsmeow.SendResponse, error)
+
+	statusMu    sync.Mutex
+	statusTimer *time.Timer // EvStatuses esperando juntar a rajada
 }
 
 // Run sobe o daemon e só volta quando ctx for cancelado ou algo fatal ocorrer.
@@ -330,7 +336,7 @@ func (d *Daemon) onEvent(evt any) {
 }
 
 func (d *Daemon) onMessage(ctx context.Context, e *events.Message, live bool) {
-	isStatus := e.Info.Chat == types.StatusBroadcastJID
+	isStatus := isStatusJID(e.Info.Chat)
 	if d.onEphemeralSetting(ctx, e) || d.onPollVote(ctx, e) || d.onEventResponse(ctx, e) || d.onPinMessage(ctx, e) || d.onKeepInChat(ctx, e) {
 		return
 	}
@@ -385,6 +391,9 @@ func (d *Daemon) onMessage(ctx context.Context, e *events.Message, live bool) {
 		_ = d.st.SetServerID(m.Chat, m.ID, int(e.Info.ServerID)) // canal: reagir e marcar visto
 	}
 	if isStatus {
+		if live && isNew {
+			d.pushStatuses()
+		}
 		return // status: sem notificação nem lista; a tela de status lê do banco
 	}
 	if !live || !isNew {
@@ -479,14 +488,17 @@ func (d *Daemon) onHistory(ctx context.Context, e *events.HistorySync) {
 	d.scheduleUnreadPush()
 }
 
-// pushChat avisa as TUIs de que um chat mudou.
+// pushChat avisa as TUIs de que um chat mudou, se ele aparece na lista (o
+// trancado, o vazio e os status não), e o devolve a quem chamou.
 func (d *Daemon) pushChat(jid string) ipc.Chat {
 	c, err := d.st.Chat(jid)
 	if err != nil {
 		return ipc.Chat{JID: jid, Name: jid}
 	}
 	d.decorate(context.Background(), &c)
-	d.srv.Broadcast(ipc.EvChat, c)
+	if d.st.Listable(jid) {
+		d.srv.Broadcast(ipc.EvChat, c)
+	}
 	d.scheduleUnreadPush()
 	return c
 }
@@ -733,6 +745,9 @@ func (d *Daemon) handle(conn uint64, req ipc.Request) (res any, err error) {
 	if !d.paired() {
 		data, _, err := d.handleUnpaired(ctx, req)
 		return data, err
+	}
+	if !statusOpAllowed(req) {
+		return nil, errStatusSend
 	}
 	switch req.Op {
 	case ipc.OpPairPhone:
@@ -1008,10 +1023,13 @@ func (d *Daemon) replyContext(chat, replyTo string) (*waE2E.ContextInfo, *ipc.Qu
 // Quote e Media; o resto vem da resposta do servidor. afterSend roda com o ID
 // definitivo antes do broadcast (a imagem usa para entrar no cache).
 func (d *Daemon) sendAndStore(ctx context.Context, jid types.JID, msg *waE2E.Message, m ipc.Message, afterSend func(id string) *ipc.Media) (any, error) {
+	if isStatusJID(jid) {
+		return nil, errStatusSend // nem chega a montar: sendMessage também recusa
+	}
 	// Conversa temporária: a mensagem leva o prazo, senão não some.
 	secs := d.st.Ephemeral(jid.String())
 	withExpiration(msg, uint32(secs))
-	resp, err := d.cli.SendMessage(ctx, jid, msg)
+	resp, err := d.sendMessage(ctx, jid, msg)
 	if err != nil {
 		return nil, err
 	}

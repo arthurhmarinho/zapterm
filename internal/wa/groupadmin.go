@@ -83,7 +83,7 @@ func (d *Daemon) adminRevoke(ctx context.Context, chat string, m ipc.Message) er
 			sender = lid
 		}
 	}
-	if _, err := d.cli.SendMessage(ctx, jid, d.cli.BuildRevoke(jid, sender, m.ID)); err != nil {
+	if _, err := d.sendMessage(ctx, jid, d.cli.BuildRevoke(jid, sender, m.ID)); err != nil {
 		return err
 	}
 	d.applyUpdate(chat, m.ID, "revoked", "", false, true)

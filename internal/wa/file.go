@@ -191,7 +191,7 @@ func (d *Daemon) sendAlbum(ctx context.Context, chat string, paths []string, cap
 	parent := &waE2E.Message{AlbumMessage: &waE2E.AlbumMessage{
 		ExpectedImageCount: proto.Uint32(imgs), ExpectedVideoCount: proto.Uint32(vids),
 	}}
-	resp, err := d.cli.SendMessage(ctx, jid, parent)
+	resp, err := d.sendMessage(ctx, jid, parent)
 	if err != nil {
 		return nil, fmt.Errorf("álbum: %w", err)
 	}

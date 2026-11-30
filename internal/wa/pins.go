@@ -64,7 +64,7 @@ func (d *Daemon) pin(ctx context.Context, chat, msgID string, secs int) error {
 	if secs > 0 {
 		msg.MessageContextInfo = &waE2E.MessageContextInfo{MessageAddOnDurationInSecs: proto.Uint32(uint32(secs))}
 	}
-	if _, err := d.cli.SendMessage(ctx, jid, msg); err != nil {
+	if _, err := d.sendMessage(ctx, jid, msg); err != nil {
 		return fmt.Errorf("fixando: %w", err)
 	}
 	var expires int64
@@ -123,7 +123,7 @@ func (d *Daemon) keepInChat(ctx context.Context, chat, msgID string, keep bool) 
 	msg := &waE2E.Message{KeepInChatMessage: &waE2E.KeepInChatMessage{
 		Key: key, KeepType: typ.Enum(), TimestampMS: proto.Int64(time.Now().UnixMilli()),
 	}}
-	if _, err := d.cli.SendMessage(ctx, jid, msg); err != nil {
+	if _, err := d.sendMessage(ctx, jid, msg); err != nil {
 		return err
 	}
 	if changed, err := d.st.SetKept(chat, msgID, keep); err == nil && changed {

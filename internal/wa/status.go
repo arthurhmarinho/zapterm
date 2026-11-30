@@ -6,11 +6,14 @@ import (
 	"strings"
 	"time"
 
+	"go.mau.fi/whatsmeow"
 	"go.mau.fi/whatsmeow/proto/waE2E"
 	"go.mau.fi/whatsmeow/types"
+	"go.mau.fi/whatsmeow/types/events"
 	"google.golang.org/protobuf/proto"
 
 	"github.com/arthurhmarinho/zapterm/internal/ipc"
+	"github.com/arthurhmarinho/zapterm/internal/store"
 )
 
 // Status (stories): ficam no banco como mensagens da conversa
@@ -18,9 +21,100 @@ import (
 // temporárias. Visto = Status 3 na mensagem.
 
 const (
-	statusChat = "status@broadcast"
+	statusChat = store.StatusChat
 	statusTTL  = 24 * time.Hour
 )
+
+// errStatusSend: mandar algo para status@broadcast publica para a lista toda
+// de contatos. Só o código deste arquivo pode.
+var errStatusSend = errors.New("isso publicaria no seu status; use a seção Status")
+
+// isStatusJID: a lista dos status, com qualquer aparelho.
+func isStatusJID(jid types.JID) bool { return jid.ToNonAD() == types.StatusBroadcastJID }
+
+// sendMessage é o envio de tudo que não é status: recusa a lista dos status.
+func (d *Daemon) sendMessage(ctx context.Context, jid types.JID, msg *waE2E.Message) (whatsmeow.SendResponse, error) {
+	if isStatusJID(jid) {
+		return whatsmeow.SendResponse{}, errStatusSend
+	}
+	return d.rawSend(ctx, jid, msg)
+}
+
+// publishStatus é o único caminho até a lista dos status.
+func (d *Daemon) publishStatus(ctx context.Context, msg *waE2E.Message) (whatsmeow.SendResponse, error) {
+	return d.rawSend(ctx, types.StatusBroadcastJID, msg)
+}
+
+// rawSend fala com o WhatsApp (ou com o falso dos testes). Só sendMessage e
+// publishStatus o chamam.
+func (d *Daemon) rawSend(ctx context.Context, jid types.JID, msg *waE2E.Message) (whatsmeow.SendResponse, error) {
+	if d.sendFn != nil {
+		return d.sendFn(ctx, jid, msg)
+	}
+	return d.cli.SendMessage(ctx, jid, msg)
+}
+
+// statusOpAllowed: com Chat nos status, só baixar a mídia e ver quem viu.
+func statusOpAllowed(req ipc.Request) bool {
+	jid, err := types.ParseJID(strings.TrimSpace(req.Chat))
+	if err != nil || !isStatusJID(jid) {
+		return true
+	}
+	return req.Op == ipc.OpMedia || req.Op == ipc.OpMsgInfo
+}
+
+// pushStatuses avisa as TUIs de que os status mudaram (chegou, saiu, foi
+// visto, alguém viu o seu), juntando as rajadas.
+func (d *Daemon) pushStatuses() {
+	d.statusMu.Lock()
+	defer d.statusMu.Unlock()
+	if d.statusTimer != nil {
+		return
+	}
+	d.statusTimer = time.AfterFunc(statusPushDelay, func() {
+		d.statusMu.Lock()
+		d.statusTimer = nil
+		d.statusMu.Unlock()
+		d.srv.Broadcast(ipc.EvStatuses, nil)
+	})
+}
+
+const statusPushDelay = 200 * time.Millisecond
+
+// markStatusSeen grava que os status foram vistos e avisa, se mudou algo.
+func (d *Daemon) markStatusSeen(ids []string) error {
+	n, err := d.st.MarkStatusSeen(ids)
+	if err == nil && n > 0 {
+		d.pushStatuses()
+	}
+	return err
+}
+
+// onStatusReceipt: recibo de status. Seu = visto em outro aparelho; dos
+// outros = quem viu o seu. Nada disso mexe em conversa.
+func (d *Daemon) onStatusReceipt(ctx context.Context, e *events.Receipt) {
+	if e.IsFromMe {
+		switch e.Type {
+		case types.ReceiptTypeRead, types.ReceiptTypeReadSelf, types.ReceiptTypePlayed, types.ReceiptTypePlayedSelf:
+			if err := d.markStatusSeen(e.MessageIDs); err != nil {
+				d.log.Warn("status visto no celular", "err", err)
+			}
+		}
+		return
+	}
+	status := receiptStatus(e.Type)
+	if status == 0 {
+		return
+	}
+	user := d.normalize(ctx, e.Sender).String()
+	for _, id := range e.MessageIDs {
+		_ = d.st.AddReceipt(statusChat, id, user, status, e.Timestamp.UnixMilli())
+	}
+	if err := d.st.SetStatus(statusChat, e.MessageIDs, status); err != nil {
+		d.log.Warn("recibo de status", "err", err)
+	}
+	d.pushStatuses()
+}
 
 // statuses: os status das últimas 24 h, do mais antigo ao mais novo.
 func (d *Daemon) statuses(ctx context.Context) ([]ipc.Message, error) {
@@ -58,7 +152,7 @@ func (d *Daemon) viewStatus(ctx context.Context, sender string, ids []string) er
 			d.log.Warn("status visto", "err", err)
 		}
 	}
-	return d.st.SetStatus(statusChat, ids, 3)
+	return d.markStatusSeen(ids)
 }
 
 // postStatus publica um status de texto, com fundo verde.
@@ -73,13 +167,15 @@ func (d *Daemon) postStatus(ctx context.Context, text string) error {
 		TextArgb:       proto.Uint32(0xFFFFFFFF),
 		Font:           waE2E.ExtendedTextMessage_SYSTEM.Enum(),
 	}}
-	resp, err := d.cli.SendMessage(ctx, types.StatusBroadcastJID, msg)
+	resp, err := d.publishStatus(ctx, msg)
 	if err != nil {
 		return err
 	}
 	raw, _ := proto.Marshal(msg)
 	m := ipc.Message{ID: resp.ID, Chat: statusChat, Sender: d.me(), SenderName: "você", FromMe: true,
 		TS: resp.Timestamp.UnixMilli(), Kind: "text", Text: text, Expires: resp.Timestamp.Add(statusTTL).UnixMilli()}
-	_, err = d.st.SaveMessage(m, raw, true, false)
+	if _, err = d.st.SaveMessage(m, raw, true, false); err == nil {
+		d.pushStatuses()
+	}
 	return err
 }
