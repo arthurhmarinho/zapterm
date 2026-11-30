@@ -658,7 +658,7 @@ func (d *Daemon) sendSticker(ctx context.Context, chat, srcChat, srcID, replyTo 
 		return nil, err
 	}
 
-	up, err := d.cli.Upload(ctx, data, whatsmeow.MediaImage)
+	up, err := d.upload(ctx, data, whatsmeow.MediaImage)
 	if err != nil {
 		return nil, fmt.Errorf("upload: %w", err)
 	}

@@ -66,6 +66,8 @@ type Daemon struct {
 	groupInfoFn func(context.Context, types.JID) (*types.GroupInfo, error)
 	decReactFn  func(context.Context, *events.Message) (*waE2E.ReactionMessage, error)
 
+	flying flights // envios em andamento, pelo ID (once.go)
+
 	changeMu  sync.Mutex                  // mudanças recebidas (authorize.go)
 	adminWait map[string][]waitingRemoval // remoções à espera de saber quem é admin
 
@@ -136,6 +138,8 @@ func Run(ctx context.Context, opt Options) error {
 	d.cli.AddEventHandler(d.onEvent)
 	if device.ID != nil {
 		d.claimOwner(device.ID.User)
+		// A TUI precisa saber a conta (rascunhos, outbox) mesmo sem rede.
+		d.status.Me, d.status.Name = device.ID.ToNonAD().String(), device.PushName
 	}
 
 	// O socket sobe antes de conectar: assim a TUI já lista o que está no
@@ -856,14 +860,20 @@ func (d *Daemon) handle(conn uint64, req ipc.Request) (res any, err error) {
 		return d.profile(pctx, req.Chat)
 	case ipc.OpPollVote:
 		return nil, d.pollVote(ctx, req.Chat, req.Msg, req.Options)
+	case ipc.OpSentCheck:
+		return d.sentCheck(req.Chat, req.Options)
 	case ipc.OpMsgInfo:
 		return d.msgInfo(ctx, req.Chat, req.Msg)
 	case ipc.OpSendAlbum:
 		actx, acancel := context.WithTimeout(context.Background(), 15*time.Minute)
 		defer acancel()
-		return d.sendAlbum(actx, req.Chat, req.Paths, req.Text, req.ReplyTo, parseSendOpts(req.Options))
+		return d.once(actx, req.Chat, req.MsgID, func(ctx context.Context) (any, error) {
+			return d.sendAlbum(ctx, req.Chat, req.Paths, req.MsgIDs, req.Text, req.ReplyTo, parseSendOpts(req.Options))
+		})
 	case ipc.OpSendPoll:
-		return d.sendPoll(ctx, req.Chat, req.Text, req.Options, req.Seconds == 1)
+		return d.once(ctx, req.Chat, req.MsgID, func(ctx context.Context) (any, error) {
+			return d.sendPoll(ctx, req.Chat, req.Text, req.Options, req.Seconds == 1)
+		})
 	case ipc.OpSendEvent:
 		desc, place := "", ""
 		if len(req.Options) > 0 {
@@ -872,9 +882,13 @@ func (d *Daemon) handle(conn uint64, req ipc.Request) (res any, err error) {
 		if len(req.Options) > 1 {
 			place = req.Options[1]
 		}
-		return d.sendEvent(ctx, req.Chat, req.Text, req.Before, desc, place)
+		return d.once(ctx, req.Chat, req.MsgID, func(ctx context.Context) (any, error) {
+			return d.sendEvent(ctx, req.Chat, req.Text, req.Before, desc, place)
+		})
 	case ipc.OpSendContact:
-		return d.sendContact(ctx, req.Chat, req.Msg, req.Text)
+		return d.once(ctx, req.Chat, req.MsgID, func(ctx context.Context) (any, error) {
+			return d.sendContact(ctx, req.Chat, req.Msg, req.Text)
+		})
 	case ipc.OpAmAdmin:
 		return d.amAdmin(ctx, req.Chat)
 	case ipc.OpGroupState:
@@ -974,7 +988,9 @@ func (d *Daemon) handle(conn uint64, req ipc.Request) (res any, err error) {
 		d.fillTranscripts(msgs)
 		return msgs, nil
 	case ipc.OpSend:
-		return d.send(ctx, req.Chat, req.Text, req.ReplyTo, req.Mentions)
+		return d.once(ctx, req.Chat, req.MsgID, func(ctx context.Context) (any, error) {
+			return d.send(ctx, req.Chat, req.Text, req.ReplyTo, req.Mentions)
+		})
 	case ipc.OpCheckNumber:
 		return d.checkNumber(ctx, req.Text)
 	case ipc.OpChatAction:
@@ -1006,7 +1022,9 @@ func (d *Daemon) handle(conn uint64, req ipc.Request) (res any, err error) {
 	case ipc.OpSendSticker:
 		sctx, scancel := context.WithTimeout(context.Background(), 2*time.Minute)
 		defer scancel()
-		return d.sendSticker(sctx, req.Chat, req.SrcChat, req.Msg, req.ReplyTo)
+		return d.once(sctx, req.Chat, req.MsgID, func(ctx context.Context) (any, error) {
+			return d.sendSticker(ctx, req.Chat, req.SrcChat, req.Msg, req.ReplyTo)
+		})
 	case ipc.OpRevoke:
 		return nil, d.revoke(ctx, req.Chat, req.Msg)
 	case ipc.OpEdit:
@@ -1020,15 +1038,21 @@ func (d *Daemon) handle(conn uint64, req ipc.Request) (res any, err error) {
 	case ipc.OpSendFile:
 		fctx, fcancel := context.WithTimeout(context.Background(), 10*time.Minute)
 		defer fcancel()
-		return d.sendFile(fctx, req.Chat, req.Path, req.Text, req.ReplyTo, parseSendOpts(req.Options))
+		return d.once(fctx, req.Chat, req.MsgID, func(ctx context.Context) (any, error) {
+			return d.sendFile(ctx, req.Chat, req.Path, req.Text, req.ReplyTo, parseSendOpts(req.Options))
+		})
 	case ipc.OpSendAudio:
 		actx, acancel := context.WithTimeout(context.Background(), 3*time.Minute)
 		defer acancel()
-		return d.sendAudio(actx, req.Chat, req.Path, req.Seconds, req.ReplyTo)
+		return d.once(actx, req.Chat, req.MsgID, func(ctx context.Context) (any, error) {
+			return d.sendAudio(ctx, req.Chat, req.Path, req.Seconds, req.ReplyTo)
+		})
 	case ipc.OpSendImage:
 		ictx, icancel := context.WithTimeout(context.Background(), 3*time.Minute)
 		defer icancel()
-		return d.sendImage(ictx, req.Chat, req.Path, req.Text, req.ReplyTo, parseSendOpts(req.Options))
+		return d.once(ictx, req.Chat, req.MsgID, func(ctx context.Context) (any, error) {
+			return d.sendImage(ctx, req.Chat, req.Path, req.Text, req.ReplyTo, parseSendOpts(req.Options))
+		})
 	case ipc.OpTranscribe:
 		tctx, tcancel := context.WithTimeout(context.Background(), 10*time.Minute)
 		defer tcancel()

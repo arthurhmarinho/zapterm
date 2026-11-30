@@ -319,7 +319,8 @@ func (m *model) viewList(g geometry) string {
 	for i := m.offset; i < min(len(m.list), m.offset+g.listRows); i++ {
 		c := m.list[i]
 		sel := i == m.cursor && (m.focus == paneList || c.JID == m.active)
-		item := renderChatItem(c, w, sel, m.bigAvatar(c.JID, c.Name), m.typingText(c.JID, false), m.draftText(c.JID))
+		pend, bad := m.outPending(c.JID)
+		item := renderChatItem(c, w, sel, m.bigAvatar(c.JID, c.Name), m.typingText(c.JID, false), m.draftText(c.JID), pend, bad)
 		if i+1 < len(m.list) && m.contactsHead(i+1) {
 			item = withSection(item, "Contatos", w)
 		}
@@ -510,7 +511,7 @@ func (m *model) viewExtra(g geometry) string {
 		if r.cur == nil {
 			state, hint = sText2.Render(icons.pause+" pausada"), "p continua"
 		}
-		line := "  " + state + " " + sText.Render(fmtDur(r.seconds())) + "   " +
+		line := "  " + state + " " + sText.Render(fmtDur(r.seconds())) + recDest(r.recTo) + "   " +
 			sText2.Render(hint+" · enter envia · espaço para e ouve · esc descarta")
 		return fitHeight("\n"+line, cDefault, w, g.extraH)
 	}
@@ -522,7 +523,7 @@ func (m *model) viewExtra(g geometry) string {
 				state = icons.play + " " + fmtDur(int(p.pos)) + " / " + fmtDur(rv.seconds)
 			}
 		}
-		line := "  " + sGreen.Render(icons.audio+" áudio gravado") + " " + sText.Render(fmtDur(rv.seconds)) + "   " +
+		line := "  " + sGreen.Render(icons.audio+" áudio gravado") + " " + sText.Render(fmtDur(rv.seconds)) + recDest(rv.recTo) + "   " +
 			sText.Render(state) + "   " + sText2.Render("espaço ouve · enter envia · esc descarta")
 		return fitHeight("\n"+line, cDefault, w, g.extraH)
 	}
@@ -572,6 +573,15 @@ func (m *model) viewExtra(g geometry) string {
 	closeHint := sText2.Render(icons.close + " esc")
 	row := lipgloss.JoinHorizontal(lipgloss.Top, "    ", q, "  ", closeHint)
 	return fitHeight(paint("\n"+row, cDefault, w), cDefault, w, g.extraH)
+}
+
+// recDest: para quem a gravação vai.
+func recDest(to recTo) string {
+	s := sText2.Render(" para ") + sText.Bold(true).Render(ansi.Truncate(oneLine(to.name), 24, "…"))
+	if to.reply != nil {
+		s += sText2.Render(" (resposta)")
+	}
+	return s
 }
 
 // viewInput desenha a caixa de escrita no estilo do Claude Code: borda
@@ -829,6 +839,8 @@ func (m *model) viewHelp() string {
 			{"alt+. ou botão direito", "menu da mensagem (responder em privado, abrir, copiar…)"},
 			{"alt+s", "favoritar a mensagem (★); alt+5 lista as favoritas"},
 			{"alt+p", "ir para a mensagem fixada (fixar: menu da mensagem)"}, {keyFor("forward"), "encaminhar (enter marca até 5 conversas, alt+w envia)"},
+			{"enter", "com o campo vazio, numa mensagem não enviada: tenta de novo"},
+			{"alt+j  alt+k", "mensagem não enviada: volta para o campo / descarta"},
 			{"shift+↑ shift+↓", "selecionar várias (alt+c copia, alt+w encaminha, alt+d apaga)"},
 		}},
 	}

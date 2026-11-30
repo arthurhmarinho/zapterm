@@ -62,6 +62,7 @@ func TestVariosAnexosEOpcoes(t *testing.T) {
 	m.imgs.enabled = false
 	m.Update(tea.WindowSizeMsg{Width: 140, Height: 40})
 	m.Update(m.loadChats()())
+	comContaDemo(t, m)
 	runCmd(m, m.open(m.chatFor("5511900000001@s.whatsapp.net", "Marina")))
 
 	// Um arquivo: figurinha e visualização única se excluem.

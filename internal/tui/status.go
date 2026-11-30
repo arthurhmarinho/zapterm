@@ -12,6 +12,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/arthurhmarinho/zapterm/internal/ipc"
+	"github.com/arthurhmarinho/zapterm/internal/outbox"
 )
 
 // Seção Status (alt+r, ou o "Status" no título da lista): quem postou nas
@@ -635,8 +636,13 @@ func (m *model) replyStatusForm(it ipc.Message) tea.Cmd {
 		if text == "" {
 			return nil
 		}
-		m.setFlash("resposta enviada para " + name)
-		return m.send(ipc.Request{Op: ipc.OpSend, Chat: it.Sender, Text: text, ReplyTo: it.Chat + "|" + it.ID})
+		cmd, ok := m.queue(withReply(outbox.Item{Kind: "text", Label: text, Text: text, ChatName: it.SenderName,
+			Req: ipc.Request{Op: ipc.OpSend, Chat: it.Sender, Text: text}}, &it))
+		if !ok {
+			return m.openForm(f) // nada se perde: continua aberto
+		}
+		m.setFlash("enviando a resposta para " + name)
+		return cmd
 	}})
 }
 

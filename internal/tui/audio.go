@@ -17,6 +17,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/arthurhmarinho/zapterm/internal/ipc"
+	"github.com/arthurhmarinho/zapterm/internal/outbox"
 	"github.com/arthurhmarinho/zapterm/internal/paths"
 )
 
@@ -38,8 +39,15 @@ type playback struct {
 	stopped bool // parado por nós: não emenda o próximo
 }
 
+// recTo: para onde vai a gravação, decidido quando ela começa.
+type recTo struct {
+	chat, name string
+	reply      *ipc.Message
+}
+
 // recReview: gravação terminada esperando você ouvir e decidir.
 type recReview struct {
+	recTo
 	path    string
 	seconds int
 }
@@ -49,6 +57,7 @@ type recReview struct {
 // No fim os trechos são emendados e codificados em OGG/Opus de uma vez. O
 // PCM cru continua válido mesmo se o gravador morrer no meio.
 type recording struct {
+	recTo
 	base    string        // caminho sem extensão; o OGG final é base+".ogg"
 	segs    []string      // trechos terminados (ou terminando)
 	cur     *recSeg       // trecho gravando agora; nil = pausada
@@ -79,6 +88,7 @@ type (
 	playDoneMsg struct{ id string }
 	recTickMsg  struct{}
 	recDoneMsg  struct {
+		recTo
 		path    string
 		seconds int
 		send    bool
@@ -265,6 +275,9 @@ func (m *model) startRec() tea.Cmd {
 		m.setFlash("abra um chat antes de gravar")
 		return nil
 	}
+	if m.rec != nil || m.recReview != nil {
+		return nil
+	}
 	base, err := paths.CacheDir()
 	if err != nil {
 		m.setFlash(err.Error())
@@ -281,6 +294,9 @@ func (m *model) startRec() tea.Cmd {
 		return nil
 	}
 	m.stopPlay()
+	// O destino e a resposta são os de agora, mesmo que você troque de conversa.
+	r.recTo = recTo{chat: m.active, name: m.activeChat.Name, reply: m.replyTo}
+	m.replyTo = nil
 	m.rec = r
 	m.picking, m.attach = false, nil
 	m.layout()
@@ -289,8 +305,9 @@ func (m *model) startRec() tea.Cmd {
 
 // sendRecording: do outro lado aparece "gravando áudio…", como no app.
 func (m *model) sendRecording() tea.Cmd {
-	m.typingChat, m.typingSentAt = m.active, time.Now()
-	return m.call(ipc.Request{Op: ipc.OpTyping, Chat: m.active, Text: "recording"}, nil, nil)
+	chat := m.rec.chat
+	m.typingChat, m.typingSentAt = chat, time.Now()
+	return m.call(ipc.Request{Op: ipc.OpTyping, Chat: chat, Text: "recording"}, nil, nil)
 }
 
 // micSource é o elemento do GStreamer que capta o microfone: pulsesrc (também
@@ -416,6 +433,9 @@ func (m *model) endRec(send, review bool) tea.Cmd {
 		return nil
 	}
 	m.rec = nil
+	if !send && !review {
+		m.giveBackReply(r.recTo)
+	}
 	m.layout()
 	return tea.Batch(m.stopTyping(), r.finish(send || review, review))
 }
@@ -428,11 +448,14 @@ func (m *model) keyReview(s string) tea.Cmd {
 		m.stopPlay()
 		m.recReview = nil
 		m.layout()
-		return func() tea.Msg { return recDoneMsg{path: rv.path, seconds: rv.seconds, send: true} }
+		return func() tea.Msg {
+			return recDoneMsg{recTo: rv.recTo, path: rv.path, seconds: rv.seconds, send: true}
+		}
 	case "esc", "ctrl+c":
 		m.stopPlay()
 		os.Remove(rv.path)
 		m.recReview = nil
+		m.giveBackReply(rv.recTo)
 		m.layout()
 		m.setFlash("áudio descartado")
 	case "space", "ctrl+o":
@@ -453,7 +476,7 @@ func (r *recording) finish(keep, review bool) tea.Cmd {
 		r.closing.Wait()
 		defer r.removeSegs()
 		if !keep {
-			return recDoneMsg{}
+			return recDoneMsg{recTo: r.recTo}
 		}
 		var total int64
 		var files []io.Reader
@@ -469,7 +492,7 @@ func (r *recording) finish(keep, review bool) tea.Cmd {
 			}
 		}
 		if total < recBytesPerSec/10 {
-			return recDoneMsg{err: fmt.Errorf("gravação vazia (microfone?)")}
+			return recDoneMsg{recTo: r.recTo, err: fmt.Errorf("gravação vazia (microfone?)")}
 		}
 		path := r.base + ".ogg"
 		enc := exec.Command("gst-launch-1.0", "-q", "fdsrc", "fd=0", "!",
@@ -479,10 +502,10 @@ func (r *recording) finish(keep, review bool) tea.Cmd {
 		enc.Stdin = io.MultiReader(files...)
 		if out, err := enc.CombinedOutput(); err != nil {
 			os.Remove(path)
-			return recDoneMsg{err: fmt.Errorf("codificando o áudio: %v %s", err, strings.TrimSpace(string(out)))}
+			return recDoneMsg{recTo: r.recTo, err: fmt.Errorf("codificando o áudio: %v %s", err, strings.TrimSpace(string(out)))}
 		}
 		secs := int((total + recBytesPerSec/2) / recBytesPerSec)
-		return recDoneMsg{path: path, seconds: max(secs, 1), send: !review, review: review}
+		return recDoneMsg{recTo: r.recTo, path: path, seconds: max(secs, 1), send: !review, review: review}
 	}
 }
 
@@ -530,7 +553,7 @@ func (m *model) onAudioMsg(msg tea.Msg) (tea.Cmd, bool) {
 		// Acabou sozinho: emenda o áudio seguinte da conversa, como no app.
 		if p.chat == m.active {
 			for i, x := range m.msgs {
-				if x.ID == p.id && i+1 < len(m.msgs) && m.msgs[i+1].Kind == "audio" {
+				if x.ID == p.id && i+1 < len(m.msgs) && m.msgs[i+1].Kind == "audio" && !isLocal(m.msgs[i+1]) {
 					return m.toggleAudio(i + 1), true
 				}
 			}
@@ -549,6 +572,7 @@ func (m *model) onAudioMsg(msg tea.Msg) (tea.Cmd, bool) {
 				r.cur = nil
 				go func() { r.closing.Wait(); r.removeSegs() }()
 				m.rec = nil
+				m.giveBackReply(r.recTo)
 				m.layout()
 				m.setFlash(fmt.Sprintf("a gravação parou: %v", err))
 				return nil, true
@@ -558,28 +582,50 @@ func (m *model) onAudioMsg(msg tea.Msg) (tea.Cmd, bool) {
 		return recTick(), true
 	case recDoneMsg:
 		if msg.err != nil {
+			m.giveBackReply(msg.recTo)
+			m.layout()
 			m.setFlash(msg.err.Error())
 			return nil, true
 		}
 		if msg.review {
-			m.recReview = &recReview{path: msg.path, seconds: msg.seconds}
+			m.recReview = &recReview{recTo: msg.recTo, path: msg.path, seconds: msg.seconds}
 			m.layout()
 			return m.startPlay(msg.path, "rec-review", msg.seconds), true
 		}
 		if !msg.send {
 			return nil, true
 		}
-		req := ipc.Request{Op: ipc.OpSendAudio, Chat: m.active, Path: msg.path, Seconds: msg.seconds}
-		if m.replyTo != nil {
-			req.ReplyTo = m.replyRef()
-			m.replyTo = nil
+		cmd, ok := m.queue(withReply(outbox.Item{Kind: "audio", Label: "[áudio " + fmtDur(msg.seconds) + "]", ChatName: msg.name,
+			Temp: []string{msg.path},
+			Req:  ipc.Request{Op: ipc.OpSendAudio, Chat: msg.chat, Path: msg.path, Seconds: msg.seconds}}, msg.reply))
+		if !ok {
+			// Não deu para guardar: a gravação volta para a revisão.
+			m.recReview = &recReview{recTo: msg.recTo, path: msg.path, seconds: msg.seconds}
 			m.layout()
+			return nil, true
 		}
-		m.msgSel = -1
-		m.setFlash("enviando áudio…")
-		return m.send(req), true
+		m.layout()
+		return cmd, true
 	}
 	return nil, false
+}
+
+// giveBackReply: a gravação não vai; a resposta citada volta à caixa da
+// conversa em que começou, se lá não houver outra.
+func (m *model) giveBackReply(to recTo) {
+	if to.reply == nil {
+		return
+	}
+	if to.chat == m.active {
+		if m.replyTo == nil && m.editing == nil {
+			m.replyTo = to.reply
+		}
+		return
+	}
+	if d := m.drafts[to.chat]; d.replyTo == nil && m.drafts != nil {
+		d.replyTo = to.reply
+		m.drafts[to.chat] = d
+	}
 }
 
 // cleanupAudio encerra player e gravador ao sair da TUI.

@@ -186,6 +186,7 @@ func (m *model) onAround(msg aroundMsg) tea.Cmd {
 		return nil
 	}
 	m.msgs, m.gap, m.noMoreOld = msg.msgs, msg.moreNewer, false
+	m.syncOutbox()
 	for i, x := range m.msgs {
 		if x.ID == msg.target {
 			m.msgSel = i
@@ -218,6 +219,7 @@ func (m *model) onNewer(msg newerMsg) tea.Cmd {
 	sel := m.sel()
 	m.msgs = append(m.msgs, msg.msgs...)
 	m.msgSel = sel
+	m.syncOutbox()
 	m.rerenderKeepingPlace()
 	return m.autoStickers(msg.msgs)
 }

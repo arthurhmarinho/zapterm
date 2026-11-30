@@ -144,6 +144,9 @@ func (d *server) handle(_ uint64, req ipc.Request) (any, error) {
 		}
 		m := ipc.Message{ID: time.Now().Format("150405.000"), Chat: req.Chat, Sender: me, SenderName: "você",
 			FromMe: true, TS: time.Now().UnixMilli(), Kind: "text", Text: text, Status: 2}
+		if req.MsgID != "" {
+			m.ID = req.MsgID
+		}
 		d.lastSent = req
 		d.msgs[req.Chat] = append(d.msgs[req.Chat], m)
 		for i := range d.chats {

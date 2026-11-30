@@ -2,6 +2,7 @@ package wa
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"mime"
 	"net/http"
@@ -9,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -79,7 +81,7 @@ func (d *Daemon) sendFile(ctx context.Context, chat, path, caption, replyTo stri
 		}
 
 	case strings.HasPrefix(mt, "audio/"):
-		up, err := d.cli.Upload(ctx, data, whatsmeow.MediaAudio)
+		up, err := d.upload(ctx, data, whatsmeow.MediaAudio)
 		if err != nil {
 			return nil, fmt.Errorf("upload: %w", err)
 		}
@@ -93,7 +95,7 @@ func (d *Daemon) sendFile(ctx context.Context, chat, path, caption, replyTo stri
 		m = ipc.Message{Kind: "audio", Text: fmt.Sprintf("[arquivo de áudio %d:%02d]", secs/60, secs%60)}
 
 	default:
-		up, err := d.cli.Upload(ctx, data, whatsmeow.MediaDocument)
+		up, err := d.upload(ctx, data, whatsmeow.MediaDocument)
 		if err != nil {
 			return nil, fmt.Errorf("upload: %w", err)
 		}
@@ -165,14 +167,37 @@ func mediaSeconds(ctx context.Context, path string) int {
 
 // sendAlbum manda fotos e vídeos MP4 como um álbum: primeiro a mensagem do
 // álbum (quantos vêm), depois cada item ligado a ela; a legenda e a
-// resposta vão no primeiro.
-func (d *Daemon) sendAlbum(ctx context.Context, chat string, paths []string, caption, replyTo string, o sendOpts) (any, error) {
+// resposta vão no primeiro. ids: o ID de cada item (vazio = o whatsmeow
+// escolhe); o que já foi não vai de novo, e o cabeçalho usa o ID do contexto.
+func (d *Daemon) sendAlbum(ctx context.Context, chat string, paths, ids []string, caption, replyTo string, o sendOpts) (any, error) {
 	jid, err := types.ParseJID(chat)
 	if err != nil {
 		return nil, err
 	}
+	header := msgIDOf(ctx)
+	if len(ids) > 0 || header != "" {
+		if len(ids) != len(paths) || header == "" {
+			return nil, errBadMsgID
+		}
+		seen := map[string]bool{header: true}
+		for _, id := range ids {
+			if !ipc.ValidMsgID(id) || seen[id] {
+				return nil, errBadMsgID
+			}
+			seen[id] = true
+		}
+	}
+	// Nova tentativa: algum item saiu, logo o cabeçalho também.
+	done, err := d.sentCheck(jid.String(), ids)
+	if err != nil {
+		return nil, err
+	}
 	var imgs, vids uint32
-	for _, p := range paths {
+	for i, p := range paths {
+		if len(done) > 0 && slices.Contains(done, ids[i]) {
+			imgs++ // já foi: o arquivo pode nem existir mais
+			continue
+		}
 		switch mt := fileMime(p); {
 		case strings.HasPrefix(mt, "image/") && mt != "image/svg+xml":
 			imgs++
@@ -185,14 +210,19 @@ func (d *Daemon) sendAlbum(ctx context.Context, chat string, paths []string, cap
 	if imgs+vids < 2 {
 		return nil, fmt.Errorf("álbum precisa de pelo menos 2 fotos ou vídeos")
 	}
-	parent := &waE2E.Message{AlbumMessage: &waE2E.AlbumMessage{
-		ExpectedImageCount: proto.Uint32(imgs), ExpectedVideoCount: proto.Uint32(vids),
-	}}
-	resp, err := d.sendMessage(ctx, jid, parent)
-	if err != nil {
-		return nil, fmt.Errorf("álbum: %w", err)
+	if len(done) == 0 {
+		parent := &waE2E.Message{AlbumMessage: &waE2E.AlbumMessage{
+			ExpectedImageCount: proto.Uint32(imgs), ExpectedVideoCount: proto.Uint32(vids),
+		}}
+		resp, err := d.sendMessage(ctx, jid, parent)
+		if err != nil {
+			return nil, fmt.Errorf("álbum: %w", err)
+		}
+		if header == "" {
+			header = resp.ID
+		}
 	}
-	key := &waCommon.MessageKey{RemoteJID: proto.String(chat), FromMe: proto.Bool(true), ID: proto.String(resp.ID)}
+	key := &waCommon.MessageKey{RemoteJID: proto.String(chat), FromMe: proto.Bool(true), ID: proto.String(header)}
 	var last any
 	for i, p := range paths {
 		item := o
@@ -205,7 +235,18 @@ func (d *Daemon) sendAlbum(ctx context.Context, chat string, paths []string, cap
 		if i == 0 {
 			c, r = caption, replyTo
 		}
-		if last, err = d.sendFile(ctx, chat, p, c, r, item); err != nil {
+		id := ""
+		if len(ids) > 0 {
+			id = ids[i]
+		}
+		last, err = d.once(withMsgID(ctx, ""), chat, id, func(ctx context.Context) (any, error) {
+			return d.sendFile(ctx, chat, p, c, r, item)
+		})
+		var lost *unconfirmedError
+		if errors.As(err, &lost) {
+			return nil, &unconfirmedError{fmt.Errorf("%s: %w", filepath.Base(p), lost.err)}
+		}
+		if err != nil {
 			return nil, fmt.Errorf("%s: %w", filepath.Base(p), err)
 		}
 	}

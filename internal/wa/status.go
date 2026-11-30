@@ -52,9 +52,13 @@ func (d *Daemon) publishStatus(ctx context.Context, msg *waE2E.Message) (whatsme
 // publishStatus o chamam.
 func (d *Daemon) rawSend(ctx context.Context, jid types.JID, msg *waE2E.Message) (whatsmeow.SendResponse, error) {
 	if d.sendFn != nil {
-		return d.sendFn(ctx, jid, msg)
+		resp, err := d.sendFn(ctx, jid, msg)
+		return resp, unconfirmed(err)
 	}
-	return d.cli.SendMessage(ctx, jid, msg)
+	var extra whatsmeow.SendRequestExtra
+	extra.ID = msgIDOf(ctx)
+	resp, err := d.cli.SendMessage(ctx, jid, msg, extra)
+	return resp, unconfirmed(err)
 }
 
 // statusOpAllowed: com Chat nos status, só baixar a mídia e ver quem viu.

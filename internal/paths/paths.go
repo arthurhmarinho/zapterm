@@ -46,6 +46,9 @@ func Log() (string, error) { return inData("daemon.log") }
 // Drafts guarda os rascunhos de uma conta (só o número dela).
 func Drafts(user string) (string, error) { return inData("drafts-" + user + ".json") }
 
+// Outbox guarda o que uma conta mandou enviar e ainda não saiu.
+func Outbox(user string) (string, error) { return inData("outbox-" + user + ".json") }
+
 func inData(name string) (string, error) {
 	dir, err := DataDir()
 	if err != nil {

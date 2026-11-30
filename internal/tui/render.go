@@ -169,8 +169,9 @@ func ticks(status int) string {
 }
 
 // renderChatItem: typing, se não vazio, substitui a prévia ("digitando…");
-// draft, o rascunho deixado na conversa.
-func renderChatItem(c ipc.Chat, w int, selected bool, av string, typing, draft string) string {
+// pend, o que ainda não saiu (bad: deu errado); draft, o rascunho deixado na
+// conversa.
+func renderChatItem(c ipc.Chat, w int, selected bool, av string, typing, draft, pend string, bad bool) string {
 	bg := cBgList
 	if selected {
 		bg = cBgHover
@@ -228,6 +229,11 @@ func renderChatItem(c ipc.Chat, w int, selected bool, av string, typing, draft s
 	switch {
 	case typing != "":
 		prev, tick, prevSt = typing, "", sGreen
+	case pend != "":
+		prev, tick, prevSt = pend, "", sText2
+		if bad {
+			prevSt = fg(cDanger)
+		}
 	case draft != "":
 		prev, tick, prevSt = "Rascunho: "+oneLine(draft), "", sGreen
 	}
@@ -259,6 +265,7 @@ type msgRenderer struct {
 	selFrom, selTo int    // seleção de várias (shift+↑/↓); -1 = sem
 	unreadID       string // divisor "N mensagens não lidas" antes desta
 	unreadN        int
+	notes          map[string]string // por que cada bolha local não saiu
 }
 
 // render monta a conversa inteira e devolve também a linha inicial e final
@@ -462,7 +469,17 @@ func (r msgRenderer) bubble(m ipc.Message, maxW int, showName, selected bool) st
 		stampText = "salva · " + stampText
 	}
 	stamp := sText2.Render(stampText)
-	if m.FromMe && m.Kind != "revoked" {
+	switch {
+	case isLocal(m) && m.Status == statusSending:
+		stamp = sText2.Italic(true).Render("enviando…")
+	case isLocal(m):
+		for _, l := range strings.Split(ansi.Wrap("⚠ "+r.notes[m.ID], inner, " "), "\n") {
+			content += "\n" + fg(cDanger).Render(l)
+		}
+		if selected {
+			content += "\n" + sText2.Render(ansi.Wrap("enter tenta de novo · alt+j edita · alt+k descarta", inner, " "))
+		}
+	case m.FromMe && m.Kind != "revoked":
 		stamp += " " + ticks(m.Status)
 	}
 	cw := min(inner, max(lipgloss.Width(content), lipgloss.Width(stamp)))

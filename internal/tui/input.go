@@ -9,6 +9,7 @@ import (
 	"github.com/sahilm/fuzzy"
 
 	"github.com/arthurhmarinho/zapterm/internal/ipc"
+	"github.com/arthurhmarinho/zapterm/internal/outbox"
 )
 
 // ---------- teclado ----------
@@ -232,6 +233,16 @@ func (m *model) onKey(k tea.KeyPressMsg) tea.Cmd {
 		return m.openDeleteMenu()
 	case "alt+.":
 		return m.openMsgMenu()
+	case "alt+j":
+		if it, ok := m.selectedOut(); ok {
+			return m.editOut(it)
+		}
+		return nil
+	case "alt+k":
+		if it, ok := m.selectedOut(); ok {
+			return m.discardOut(it)
+		}
+		return nil
 	case "alt+z":
 		m.undoDelete()
 		return nil
@@ -459,11 +470,15 @@ func (m *model) keySearch(k tea.KeyPressMsg) tea.Cmd {
 				m.setFlash("escolha uma pessoa (não grupo nem canal)")
 				return nil
 			}
+			cmd, ok := m.queue(outbox.Item{Kind: "other", Label: "[contato: " + c.Name + "]",
+				Req: ipc.Request{Op: ipc.OpSendContact, Chat: m.active, Msg: c.JID, Text: c.Name}})
+			if !ok {
+				return nil
+			}
 			m.pickingContact = false
 			m.stopSearch(true)
 			m.focus = paneChat
-			m.setFlash("mandando o contato de " + c.Name + "…")
-			return m.send(ipc.Request{Op: ipc.OpSendContact, Chat: m.active, Msg: c.JID, Text: c.Name})
+			return cmd
 		}
 		return m.open(c)
 	case "up", "ctrl+k":
@@ -494,10 +509,20 @@ func (m *model) onEnter() tea.Cmd {
 	}
 	text := strings.TrimSpace(m.input.Value())
 	if e := m.editing; e != nil {
+		if text == "" {
+			m.setFlash("texto vazio: para tirar a mensagem, apague (alt+d)")
+			return nil
+		}
+		it := withReply(outbox.Item{Kind: "text", Text: text}, e) // ReplyTo guarda a editada
+		it.Quote, it.Req = nil, ipc.Request{Op: ipc.OpEdit, Chat: e.Chat, Msg: e.ID, Text: text}
+		cmd, ok := m.queue(it)
+		if !ok {
+			return nil
+		}
 		m.editing = nil
 		m.input.Reset()
 		m.layout()
-		return m.call(ipc.Request{Op: ipc.OpEdit, Chat: e.Chat, Msg: e.ID, Text: text}, nil, nil)
+		return cmd
 	}
 	if m.attach != nil {
 		// send_file decide pelo tipo: foto, vídeo, áudio ou documento.
@@ -509,24 +534,27 @@ func (m *model) onEnter() tea.Cmd {
 				return m.open(c)
 			}
 		}
+		if it, ok := m.selectedOut(); ok && m.focus == paneChat {
+			return m.retryOut(it) // não enviada: tenta de novo
+		}
 		return nil
 	}
 	if m.active == "" {
 		m.setFlash("abra um chat antes de enviar")
 		return nil
 	}
+	typed, mentioned := text, m.mentioned
 	text, mentions := m.resolveMentions(text)
-	req := ipc.Request{Op: ipc.OpSend, Chat: m.active, Text: text, Mentions: mentions}
-	if m.replyTo != nil {
-		req.ReplyTo = m.replyRef()
+	cmd, ok := m.queue(withReply(outbox.Item{Kind: "text", Label: typed, Text: typed, Mentioned: mentioned,
+		Req: ipc.Request{Op: ipc.OpSend, Chat: m.active, Text: text, Mentions: mentions}}, m.replyTo))
+	if !ok {
+		m.mentioned = mentioned // nada mudou no campo
+		return nil
 	}
-	m.replyTo, m.msgSel = nil, -1
-	m.input.Reset()
-	m.persistDrafts() // enviado: o rascunho sai do arquivo já
-	m.layout()
+	m.clearField() // o rascunho sai do arquivo já
 	// Mandar a mensagem já encerra o "digitando" do outro lado.
 	m.typingChat, m.typingSentAt = "", time.Time{}
-	return m.send(req)
+	return cmd
 }
 
 func (m *model) startReply() tea.Cmd {
@@ -535,7 +563,7 @@ func (m *model) startReply() tea.Cmd {
 		return nil
 	}
 	msg := m.msgs[i]
-	if msg.Kind == ipc.KindSystem || msg.Kind == ipc.KindWaiting {
+	if msg.Kind == ipc.KindSystem || msg.Kind == ipc.KindWaiting || msg.Kind == "revoked" || isLocal(msg) {
 		return nil
 	}
 	m.replyTo = &msg
@@ -726,7 +754,7 @@ func (m *model) keyReact(s string) tea.Cmd {
 func (m *model) editLast() tea.Cmd {
 	for i := len(m.msgs) - 1; i >= 0; i-- {
 		x := m.msgs[i]
-		if x.FromMe && x.Kind == "text" {
+		if x.FromMe && x.Kind == "text" && !isLocal(x) {
 			m.msgSel = i
 			m.refreshMessages(false)
 			m.ensureSelVisible()
@@ -855,6 +883,9 @@ func (m *model) startEdit() tea.Cmd {
 	msg, ok := m.selectedMsg()
 	switch {
 	case !ok:
+		return nil
+	case isLocal(msg):
+		m.setFlash("ainda não saiu: alt+j volta para o campo")
 		return nil
 	case !msg.FromMe || msg.Kind != "text":
 		m.setFlash("só dá para editar mensagem de texto sua")

@@ -263,10 +263,10 @@ filtro.
 
 ## Atalhos livres (para não colidir)
 
-Ainda livres: `alt+j alt+k ctrl+l ctrl+y` (`alt+o alt+q alt+t` só
+Ainda livres: `ctrl+l ctrl+y` (`alt+o alt+q alt+t` só
 valem no painel de envio; `ctrl+g` só na galeria). Já tomados desta lista:
 `alt+. alt+s alt+v alt+n alt+z alt+↑ alt+↓ shift+↑ shift+↓ ctrl+↑ alt+x`,
-`alt+g` (central de mídia), `alt+y` (Eu), `alt+r` (status) e `alt+6` (listas).
+`alt+j` e `alt+k` (editar e descartar o que não saiu), `alt+g` (central de mídia), `alt+y` (Eu), `alt+r` (status) e `alt+6` (listas).
 
 Evitar: as teclas de edição da caixa de texto (`ctrl+a b d h k u w`,
 `alt+b u l`, `alt+←/→`), `ctrl+shift+*` e `ctrl+tab` (o kitty pega),

@@ -5,7 +5,13 @@
 //	{"id":1,"op":"chats"}
 package ipc
 
-import "encoding/json"
+import (
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"regexp"
+	"strings"
+)
 
 // ProtoVersion sobe quando o protocolo muda de um jeito que TUI e daemon de
 // versões diferentes não entendem.
@@ -80,6 +86,7 @@ const (
 	OpMe          = "me"           // seu nome, número, recado e privacidade (Me)
 	OpSetMe       = "set_me"       // Text "name", "about", "photo" (arquivo; "" tira) ou "privacy:<tipo>"; Options[0] o valor novo
 	OpLogout      = "logout"       // desconecta este computador do WhatsApp (some de Aparelhos conectados) e encerra o daemon; as mensagens ficam
+	OpSentCheck   = "sent_check"   // quais dos IDs em Options já são mensagens suas no Chat ([]string)
 	OpPairPhone   = "pair_phone"   // sem sessão: pede o código de 8 letras para o número Text (só dígitos); devolve o código
 )
 
@@ -98,6 +105,7 @@ const (
 	EvNames    = "names"    // nomes que podem ter mudado (Data: JID → nome)
 	EvGroup    = "group"    // participantes ou ajustes do grupo mudaram (Data: o JID)
 	EvMe       = "me"       // a sua privacidade mudou em outro aparelho
+	EvOutbox   = "outbox"   // um envio não saiu e ficou no outbox da conta (Data: o JID): leia de novo
 	EvCleared  = "cleared"  // conversa limpa (Data: o JID): recarregue as mensagens
 )
 
@@ -143,7 +151,37 @@ type Request struct {
 	Options []string `json:"options,omitempty"`
 	// Paths são os arquivos de um álbum (OpSendAlbum).
 	Paths []string `json:"paths,omitempty"`
+	// MsgID é o ID que a mensagem terá no WhatsApp (NewMsgID): pedir de novo
+	// com o mesmo não manda duas vezes. "" = o daemon escolhe. No álbum é o do
+	// cabeçalho, e MsgIDs traz um por arquivo.
+	MsgID  string   `json:"msg_id,omitempty"`
+	MsgIDs []string `json:"msg_ids,omitempty"`
 }
+
+// Operações que aceitam MsgID.
+func TakesMsgID(op string) bool {
+	switch op {
+	case OpSend, OpSendFile, OpSendImage, OpSendAudio, OpSendSticker, OpSendContact, OpSendPoll, OpSendEvent, OpSendAlbum:
+		return true
+	}
+	return false
+}
+
+// O formato dos IDs do WhatsApp Web (o mesmo que o whatsmeow gera).
+var msgIDRe = regexp.MustCompile(`^3EB0[0-9A-F]{18}$`)
+
+// NewMsgID sorteia um ID de mensagem.
+func NewMsgID() string {
+	b := make([]byte, 9)
+	rand.Read(b)
+	return "3EB0" + strings.ToUpper(hex.EncodeToString(b))
+}
+
+func ValidMsgID(id string) bool { return msgIDRe.MatchString(id) }
+
+// UnconfirmedPrefix começa o erro de um envio que pode ter saído (o WhatsApp
+// não respondeu a tempo, a conexão caiu no meio).
+const UnconfirmedPrefix = "não confirmada: "
 
 // Sticker é uma figurinha do seletor: a mensagem de onde ela veio e a
 // prévia já baixada.

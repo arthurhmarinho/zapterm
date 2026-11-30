@@ -20,14 +20,21 @@ type pairCodeMsg string
 // onStatus aplica o status do daemon (resposta de OpStatus ou evento).
 func (m *model) onStatus(st ipc.Status) tea.Cmd {
 	was := m.status
+	var cmds []tea.Cmd
 	m.status, m.pair, m.note = st.State, st.Pair, st.Note
 	if st.State == "logged_out" || st.State == "pairing" && was != "pairing" {
 		m.forgetDrafts()
+		m.forgetOutbox()
 	}
 	if st.Me != "" {
 		m.me, m.myName = st.Me, st.Name
 		if st.State != "logged_out" {
 			m.loadDrafts()
+			if m.outOf != m.draftUser() {
+				cmds = append(cmds, m.loadOutbox())
+			} else if st.State == "online" && was != "online" {
+				cmds = append(cmds, m.checkOutbox())
+			}
 		}
 	} else if st.State == "pairing" {
 		m.me, m.myName = "", ""
@@ -52,9 +59,9 @@ func (m *model) onStatus(st ipc.Status) tea.Cmd {
 		m.form = nil
 		m.input.Focus()
 		m.pair = nil
-		return tea.Batch(m.loadChats(), m.loadStatus())
+		cmds = append(cmds, m.loadChats(), m.loadStatus())
 	}
-	return nil
+	return tea.Batch(cmds...)
 }
 
 func (m *model) onPairCode(code string) {

@@ -12,6 +12,7 @@ import (
 	"go.mau.fi/whatsmeow/types/events"
 
 	"github.com/arthurhmarinho/zapterm/internal/ipc"
+	"github.com/arthurhmarinho/zapterm/internal/outbox"
 	"github.com/arthurhmarinho/zapterm/internal/paths"
 )
 
@@ -97,7 +98,7 @@ func (d *Daemon) afterLogout() {
 	d.exitSoon()
 }
 
-// forgetDrafts apaga os rascunhos da conta que saiu (a TUI aberta apaga os
+// forgetDrafts apaga os rascunhos e o outbox da conta que saiu (a TUI aberta apaga os
 // dela ao saber; esta cobre não haver nenhuma).
 func (d *Daemon) forgetDrafts() {
 	d.mu.Lock()
@@ -106,6 +107,9 @@ func (d *Daemon) forgetDrafts() {
 	if user, _, _ := strings.Cut(me, "@"); user != "" {
 		if f, err := paths.Drafts(user); err == nil {
 			_ = os.Remove(f)
+		}
+		if err := outbox.Forget(user); err != nil {
+			d.log.Warn("apagando o outbox", "err", err)
 		}
 	}
 }

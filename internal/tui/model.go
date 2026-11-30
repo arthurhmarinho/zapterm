@@ -8,7 +8,6 @@ package tui
 
 import (
 	"encoding/json"
-	"fmt"
 	"os"
 	"regexp"
 	"slices"
@@ -22,6 +21,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/arthurhmarinho/zapterm/internal/ipc"
+	"github.com/arthurhmarinho/zapterm/internal/outbox"
 )
 
 type pane int
@@ -93,6 +93,10 @@ type model struct {
 	draftSaved map[string]string // rascunhos como estão no arquivo
 	draftsOf   string            // conta de que eles são
 	draftTick  bool              // gravação marcada
+
+	out    []outbox.Item   // o que ainda não saiu (ou não se sabe)
+	outOf  string          // conta de que eles são
+	flying map[string]bool // pedidos a caminho, pelo ID
 
 	contacts    []ipc.Chat                // agenda, sem conversa (busca)
 	contactsAt  time.Time                 // quando foi pedida
@@ -270,7 +274,7 @@ func Run() error {
 	}
 	defer func() { m.cli.Close() }()
 	_, err = tea.NewProgram(m).Run()
-	m.persistDrafts()
+	m.persistDrafts() // o outbox já está no disco
 	m.cleanupAudio()
 	m.imgs.cleanup()
 	return err
@@ -373,17 +377,6 @@ func (m *model) loadMessages(chat string, before int64) tea.Cmd {
 
 func (m *model) markRead(chat string) tea.Cmd {
 	return m.call(ipc.Request{Op: ipc.OpRead, Chat: chat}, nil, nil)
-}
-
-func (m *model) send(req ipc.Request) tea.Cmd {
-	cli := m.cli
-	return func() tea.Msg {
-		// A mensagem enviada volta como evento; aqui só interessa o erro.
-		if err := cli.Call(req, nil); err != nil {
-			return errMsg{fmt.Errorf("não enviou: %w", err)}
-		}
-		return nil
-	}
 }
 
 // syncViewing conta ao daemon qual chat está na tela, para ele não notificar
@@ -549,6 +542,7 @@ func (m *model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if m.tab == tabLists && m.listByID(m.listID) == nil {
 			m.tab, m.listID = tabAll, "" // a lista sumiu no celular
 		}
+		m.ensureOutChats()
 		m.sortChats()
 		m.applyFilter()
 		if m.pendingOpen.JID != "" {
@@ -667,6 +661,11 @@ func (m *model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.onPairCode(string(msg))
 		return m, nil
 
+	case outDoneMsg:
+		return m, m.onOutDone(msg)
+	case outCheckedMsg:
+		m.noteSent(msg.ids...)
+		return m, m.pump()
 	case draftSaveMsg:
 		m.draftTick = false
 		m.persistDrafts()
@@ -820,7 +819,7 @@ func (m *model) rerenderKeepingPlace() {
 func (m *model) reloadAll() tea.Cmd {
 	m.releaseAvatars(0)
 	m.members = map[string][]ipc.Member{}
-	cmds := []tea.Cmd{m.loadChats(), m.loadStatus(), m.syncViewing(), m.reloadGallery()}
+	cmds := []tea.Cmd{m.loadChats(), m.loadStatus(), m.syncViewing(), m.reloadGallery(), m.loadOutbox()}
 	if m.active != "" {
 		m.gap, m.msgSel = false, -1 // as mensagens recarregam do fim
 		cmds = append(cmds, m.loadMessages(m.active, 0), m.loadPins(m.active), m.loadAdmin(m.active), m.loadGroupState(m.active))
@@ -855,6 +854,8 @@ func (m *model) onEvent(f ipc.Frame) tea.Cmd {
 		if json.Unmarshal(f.Data, &st) == nil {
 			return m.onStatus(st)
 		}
+	case ipc.EvOutbox:
+		return m.loadOutbox()
 	case ipc.EvStatuses:
 		return m.loadStatuses()
 	case ipc.EvReload:
@@ -920,7 +921,13 @@ func (m *model) onEvent(f ipc.Frame) tea.Cmd {
 		return reload
 	case ipc.EvMessage:
 		var msg ipc.Message
-		if json.Unmarshal(f.Data, &msg) != nil || msg.Chat != m.active {
+		if json.Unmarshal(f.Data, &msg) != nil {
+			return nil
+		}
+		if msg.FromMe {
+			m.noteSent(msg.ID) // com a conversa fechada também
+		}
+		if msg.Chat != m.active {
 			return nil
 		}
 		if slices.ContainsFunc(m.msgs, func(x ipc.Message) bool { return x.ID == msg.ID }) {
@@ -934,6 +941,7 @@ func (m *model) onEvent(f ipc.Frame) tea.Cmd {
 		if following {
 			m.msgSel = -1
 		}
+		m.syncOutbox() // as que ainda não saíram ficam por último
 		m.refreshMessages(m.vp.AtBottom() || msg.FromMe)
 		cmds := []tea.Cmd{m.autoStickers([]ipc.Message{msg})}
 		if !msg.FromMe && m.chatVisible() {
@@ -953,6 +961,7 @@ func (m *model) onMessages(msg msgsMsg) tea.Cmd {
 	if !msg.older {
 		m.msgs = msg.msgs
 		m.noMoreOld = len(msg.msgs) < pageSize
+		m.syncOutbox()
 		m.refreshMessages(true)
 		m.markUnread()
 		return m.autoStickers(msg.msgs)
@@ -969,6 +978,7 @@ func (m *model) onMessages(msg msgsMsg) tea.Cmd {
 		m.msgSel += len(msg.msgs)
 	}
 	m.msgs = append(msg.msgs, m.msgs...)
+	m.syncOutbox()
 	m.refreshMessages(false)
 	m.vp.SetYOffset(off + m.vp.TotalLineCount() - before)
 	return m.autoStickers(msg.msgs)
@@ -1054,6 +1064,9 @@ func (m *model) openMedia(i int) tea.Cmd {
 		return nil
 	}
 	msg := m.msgs[i]
+	if isLocal(msg) {
+		return nil // ainda não saiu: não há o que abrir
+	}
 	if c := msg.Card; c != nil && c.Type == "poll" {
 		return m.openPoll(msg)
 	}
@@ -1188,13 +1201,14 @@ func (m *model) sendSticker(i int) tea.Cmd {
 		return nil
 	}
 	st := m.stickers[i]
-	req := ipc.Request{Op: ipc.OpSendSticker, Chat: m.active, SrcChat: st.Chat, Msg: st.ID}
-	if m.replyTo != nil {
-		req.ReplyTo = m.replyRef()
+	cmd, ok := m.queue(withReply(outbox.Item{Kind: "sticker", Label: "[figurinha]",
+		Req: ipc.Request{Op: ipc.OpSendSticker, Chat: m.active, SrcChat: st.Chat, Msg: st.ID}}, m.replyTo))
+	if !ok {
+		return nil
 	}
 	m.replyTo, m.msgSel = nil, -1
 	m.closeStickers()
-	return m.send(req)
+	return cmd
 }
 
 func (m *model) onMedia(msg mediaMsg) tea.Cmd {
@@ -1658,7 +1672,7 @@ func (m *model) refreshMessages(toBottom bool) {
 		playID, elapsed := m.playState()
 		r := msgRenderer{w: w, isGroup: m.activeChat.Kind == "group", sel: sel, imgs: m.imgs, avatar: m.smallAvatar,
 			playID: playID, elapsed: elapsed, selFrom: -1, selTo: -1, paused: m.play != nil && m.play.paused, speed: m.audioSpeed,
-			unreadID: m.unreadID, unreadN: m.unreadCount}
+			unreadID: m.unreadID, unreadN: m.unreadCount, notes: m.outNotes()}
 		if a, b, ok := m.selRange(); ok {
 			r.selFrom, r.selTo = a, b
 		}

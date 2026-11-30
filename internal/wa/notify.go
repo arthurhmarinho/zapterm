@@ -12,6 +12,7 @@ import (
 	"go.mau.fi/whatsmeow/types"
 
 	"github.com/arthurhmarinho/zapterm/internal/ipc"
+	"github.com/arthurhmarinho/zapterm/internal/outbox"
 )
 
 // notifier decide quando notificar; quem mostra é o desktop (D-Bus). Cada
@@ -214,14 +215,61 @@ func (d *Daemon) openFromNotification(chat string) {
 func (d *Daemon) replyFromNotification(chat, text string) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	if _, err := d.send(ctx, chat, text, "", nil); err != nil {
+	id := ipc.NewMsgID()
+	_, err := d.once(ctx, chat, id, func(ctx context.Context) (any, error) { return d.send(ctx, chat, text, "", nil) })
+	if err != nil {
 		d.log.Warn("resposta pela notificação", "err", err)
+		d.keepReply(chat, id, text, err)
 		return
 	}
 	d.notif.mu.Lock()
 	delete(d.notif.pending, chat)
 	d.notif.mu.Unlock()
 	_ = d.markRead(ctx, chat)
+}
+
+// keepReply: a resposta não saiu. Fica no outbox da conta, para tentar de novo
+// ou voltar ao campo na conversa, e a notificação avisa com o texto.
+func (d *Daemon) keepReply(chat, id, text string, cause error) {
+	if errors.Is(cause, errStatusSend) || strings.TrimSpace(text) == "" {
+		return
+	}
+	user, _, _ := strings.Cut(d.me(), "@")
+	it := outbox.Item{ID: id, Req: ipc.Request{Op: ipc.OpSend, Chat: chat, Text: text, MsgID: id}, State: outbox.Failed,
+		Err: cause.Error(), TS: time.Now().UnixMilli(), Kind: "text", Label: text, Text: text}
+	if ipc.Uncertain(cause) {
+		it.State = outbox.Unknown
+	}
+	c, err := d.st.Chat(chat)
+	if err != nil {
+		c = ipc.Chat{JID: chat}
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+	defer cancel()
+	d.decorate(ctx, &c)
+	it.ChatName = c.Name
+	title, where := "Não enviada para "+c.Name, "Abra a conversa para tentar de novo: "
+	if it.State == outbox.Unknown {
+		title = "Não se sabe se saiu para " + c.Name
+	}
+	if err := outbox.Put(user, it); err != nil {
+		d.log.Warn("guardando a resposta que não saiu", "err", err)
+		where = "" // só aqui: o texto inteiro vai na notificação
+	} else {
+		d.srv.Broadcast(ipc.EvOutbox, chat)
+	}
+	n := d.notif
+	n.mu.Lock()
+	prev := n.ids[chat]
+	n.mu.Unlock()
+	nid, err := d.show(chat, title, where+text, "", prev)
+	if err != nil {
+		d.log.Warn("notificação", "err", err)
+		return
+	}
+	n.mu.Lock()
+	n.ids[chat] = nid
+	n.mu.Unlock()
 }
 
 // playSound toca o som da notificação ([interface] notify_sound).

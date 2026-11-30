@@ -62,10 +62,10 @@ func (m *model) selectedMsgs() []ipc.Message {
 	return nil
 }
 
-// inert: não dá para agir sobre ela (apagada, linha de sistema, ou ainda
-// esperando chegar).
+// inert: não dá para agir sobre ela (apagada, linha de sistema, ainda
+// esperando chegar ou sair).
 func inert(x ipc.Message) bool {
-	return x.Kind == "revoked" || x.Kind == ipc.KindSystem || x.Kind == ipc.KindWaiting
+	return x.Kind == "revoked" || x.Kind == ipc.KindSystem || x.Kind == ipc.KindWaiting || isLocal(x)
 }
 
 // copyRange copia a seleção como texto corrido, bom para colar em notas.
