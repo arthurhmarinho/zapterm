@@ -20,9 +20,9 @@ import (
 func (d *Daemon) onChange(ctx context.Context, e *events.Message, live bool) bool {
 	chat := d.normalize(ctx, e.Info.Chat).String()
 
-	if e.Message.GetProtocolMessage() != nil {
+	if e.Message.GetProtocolMessage() != nil || e.Message.GetSecretEncryptedMessage() != nil {
 		d.receivedChange(ctx, e, live)
-		return true // mensagem de protocolo nunca aparece sozinha
+		return true // mensagem de protocolo (ou edição cifrada) nunca aparece sozinha
 	}
 
 	r := e.Message.GetReactionMessage()

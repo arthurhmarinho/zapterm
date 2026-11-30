@@ -31,10 +31,16 @@ const (
 
 // mayChange é a única regra de quem muda o quê: e é a mudança recebida e m a
 // mensagem que ela quer mudar. Não fala com a rede.
-func (d *Daemon) mayChange(ctx context.Context, e *events.Message, m ipc.Message, removal bool) verdict {
+func (d *Daemon) mayChange(ctx context.Context, e *events.Message, m ipc.Message, raw []byte, removal bool) verdict {
 	switch {
 	case ownLine(m):
 		return deny // linha do zapterm: só ele mexe
+	case isAddOption(e.Message):
+		// Qualquer participante, se a enquete deixa e não terminou.
+		if pollOpen(raw, e.Info.Timestamp) {
+			return allow
+		}
+		return deny
 	case e.SourceWebMsg != nil:
 		return allow // histórico: vem do seu celular, que já conferiu
 	case d.sameAuthor(ctx, e, m):
@@ -125,6 +131,12 @@ func (d *Daemon) identities(ctx context.Context, jid types.JID) []string {
 // changeOf diz qual mensagem a mudança recebida quer mudar; removal: é "apagar
 // para todos". target "" = não é uma mudança.
 func changeOf(m *waE2E.Message) (target string, removal bool) {
+	if s := m.GetSecretEncryptedMessage(); s != nil {
+		if !secretEdits[s.GetSecretEncType()] {
+			return "", false
+		}
+		return s.GetTargetMessageKey().GetID(), false
+	}
 	pm := m.GetProtocolMessage()
 	switch {
 	case pm == nil:
@@ -163,7 +175,7 @@ func (d *Daemon) changeLocked(ctx context.Context, e *events.Message, chat, targ
 	if m.Kind == "revoked" {
 		return // apagada é definitivo
 	}
-	switch d.mayChange(ctx, e, m, removal) {
+	switch d.mayChange(ctx, e, m, raw, removal) {
 	case allow:
 		d.applyChange(ctx, e, m, raw, live)
 	case askAdmin:
@@ -177,6 +189,10 @@ func (d *Daemon) changeLocked(ctx context.Context, e *events.Message, chat, targ
 func (d *Daemon) applyChange(ctx context.Context, e *events.Message, m ipc.Message, raw []byte, live bool) {
 	if _, removal := changeOf(e.Message); removal {
 		d.applyRevoke(m.Chat, m.ID, live)
+		return
+	}
+	if e.Message.GetSecretEncryptedMessage() != nil {
+		d.applySecret(ctx, e, m, raw, live)
 		return
 	}
 	d.applyEdit(m, raw, e.Message.GetProtocolMessage().GetEditedMessage(), e.Info.Timestamp, live)

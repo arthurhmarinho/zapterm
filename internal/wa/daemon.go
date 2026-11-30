@@ -65,6 +65,7 @@ type Daemon struct {
 
 	groupInfoFn func(context.Context, types.JID) (*types.GroupInfo, error)
 	decReactFn  func(context.Context, *events.Message) (*waE2E.ReactionMessage, error)
+	decSecretFn func(context.Context, *events.Message) (*waE2E.Message, error)
 
 	flying flights // envios em andamento, pelo ID (once.go)
 

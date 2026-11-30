@@ -20,6 +20,9 @@ func mergeEdit(oldRaw []byte, content *waE2E.Message) *waE2E.Message {
 		return nil
 	}
 	out := proto.Clone(content).(*waE2E.Message)
+	if out.MessageContextInfo != nil {
+		out.MessageContextInfo.MessageSecret = nil // o que vale é o da original
+	}
 	var old waE2E.Message
 	if len(oldRaw) == 0 || proto.Unmarshal(oldRaw, &old) != nil {
 		return out
