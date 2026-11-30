@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"encoding/json"
 	"fmt"
 	"strings"
 	"time"
@@ -331,4 +332,61 @@ func (m *model) onSubGroups(msg subGroupsMsg) {
 		return
 	}
 	m.popup = &popMenu{title: "Comunidade " + m.activeChat.Community, opts: opts}
+}
+
+// onNames: nomes que mudaram. A lista chega por EvChat; aqui trocam os das
+// mensagens, citações e status que já estão na tela.
+func (m *model) onNames(data json.RawMessage) tea.Cmd {
+	var names map[string]string
+	if json.Unmarshal(data, &names) != nil || len(names) == 0 {
+		return nil
+	}
+	changed := false
+	swap := func(jid string, name *string, fromMe bool) {
+		if n := names[jid]; n != "" && !fromMe && *name != "" && *name != "você" && *name != n {
+			*name, changed = n, true
+		}
+	}
+	for i := range m.msgs {
+		x := &m.msgs[i]
+		swap(x.Sender, &x.SenderName, x.FromMe)
+		if x.Quote != nil {
+			swap(x.Quote.Sender, &x.Quote.SenderName, false)
+		}
+	}
+	for i := range m.statuses {
+		x := &m.statuses[i]
+		swap(x.Sender, &x.SenderName, x.FromMe)
+	}
+	if s := m.stories; s != nil {
+		for i := range s.groups {
+			swap(s.groups[i].sender, &s.groups[i].name, s.groups[i].mine)
+		}
+	}
+	m.members = map[string][]ipc.Member{} // o "@" pede de novo
+	if changed {
+		m.rerenderKeepingPlace()
+	}
+	if m.profileOpen && names[m.active] != "" {
+		return m.reloadProfile()
+	}
+	return nil
+}
+
+// onGroupEvent: participantes ou ajustes do grupo mudaram.
+func (m *model) onGroupEvent(data json.RawMessage) tea.Cmd {
+	var chat string
+	if json.Unmarshal(data, &chat) != nil {
+		return nil
+	}
+	delete(m.members, chat)
+	if chat != m.active {
+		delete(m.admins, chat)
+		return nil
+	}
+	cmds := []tea.Cmd{m.loadAdmin(chat)}
+	if m.profileOpen {
+		cmds = append(cmds, m.reloadProfile())
+	}
+	return tea.Batch(cmds...)
 }

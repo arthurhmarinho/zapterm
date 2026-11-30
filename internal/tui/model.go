@@ -181,6 +181,7 @@ type model struct {
 	fallbacks map[string]string // jid -> PNG com iniciais
 
 	status  string
+	note    string        // aviso fixo da conta (bloqueio, versão velha)
 	pair    *ipc.PairInfo // QR e código da tela de login (status "pairing")
 	loginQR bool          // tela de login: mostrar o QR mesmo com o código pedido
 	me      string        // seu JID e nome de perfil, para a foto no topo
@@ -803,6 +804,14 @@ func (m *model) onEvent(f ipc.Frame) tea.Cmd {
 	switch f.Event {
 	case ipc.EvAvatar:
 		return m.onAvatarChange(f.Data)
+	case ipc.EvNames:
+		return m.onNames(f.Data)
+	case ipc.EvGroup:
+		return m.onGroupEvent(f.Data)
+	case ipc.EvMe:
+		if m.meOpen {
+			return m.refreshMe()
+		}
 	case ipc.EvStatus:
 		var st ipc.Status
 		if json.Unmarshal(f.Data, &st) == nil {
@@ -1020,6 +1029,9 @@ func (m *model) openMedia(i int) tea.Cmd {
 		chat, id := msg.Chat, msg.ID
 		return m.call(ipc.Request{Op: ipc.OpRejectCall, Chat: chat, Msg: id}, nil,
 			func() tea.Msg { return flashMsg("chamada recusada") })
+	}
+	if msg.Kind == ipc.KindSystem || msg.Kind == ipc.KindWaiting {
+		return nil
 	}
 	if msg.Kind == "text" || msg.Kind == "other" {
 		// Mensagem com link: ctrl+o abre o primeiro no navegador.

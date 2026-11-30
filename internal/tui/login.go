@@ -20,7 +20,7 @@ type pairCodeMsg string
 // onStatus aplica o status do daemon (resposta de OpStatus ou evento).
 func (m *model) onStatus(st ipc.Status) tea.Cmd {
 	was := m.status
-	m.status, m.pair = st.State, st.Pair
+	m.status, m.pair, m.note = st.State, st.Pair, st.Note
 	if st.Me != "" {
 		m.me, m.myName = st.Me, st.Name
 	} else if st.State == "pairing" {

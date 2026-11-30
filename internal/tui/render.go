@@ -290,10 +290,25 @@ func (r msgRenderer) render(msgs []ipc.Message) (string, [][2]int) {
 		}
 		firstOfRun := newDay || msgs[i-1].Sender != m.Sender || msgs[i-1].FromMe != m.FromMe
 		spans[i][0] = line
+		if m.Kind == ipc.KindSystem {
+			add(r.systemRow(m, i == r.sel || i >= r.selFrom && i <= r.selTo && r.selFrom >= 0))
+			spans[i][1] = line - 1
+			continue
+		}
 		add(r.bubbleRow(m, firstOfRun, i == r.sel || i >= r.selFrom && i <= r.selTo && r.selFrom >= 0))
 		spans[i][1] = line - 1
 	}
 	return strings.Join(out, "\n"), spans
+}
+
+// systemRow: o que aconteceu no grupo, no meio e sem balão.
+func (r msgRenderer) systemRow(m ipc.Message, selected bool) string {
+	st := sText2
+	if selected {
+		st = sGreen
+	}
+	text := ansi.Wrap(oneLine(m.Text)+" · "+time.UnixMilli(m.TS).Format("15:04"), max(10, r.w-8), " ")
+	return lipgloss.PlaceHorizontal(r.w, lipgloss.Center, st.Italic(true).Render(text))
 }
 
 func (r msgRenderer) bubbleRow(m ipc.Message, firstOfRun, selected bool) string {
@@ -370,6 +385,8 @@ func (r msgRenderer) bubble(m ipc.Message, maxW int, showName, selected bool) st
 			t = "Você apagou esta mensagem"
 		}
 		text = sText2.Italic(true).Render("🚫 " + t)
+	case m.Kind == ipc.KindWaiting:
+		text = sText2.Italic(true).Render("⏳ " + text)
 	case m.Kind == "audio" && (m.HasRaw || m.Media != nil):
 		text = r.audioLine(m, inner)
 		if m.Transcript != "" {
@@ -475,6 +492,8 @@ func (r msgRenderer) card(c *ipc.Card, inner int) string {
 		icon, hint = icons.event, "ctrl+o responde"
 	case "poll":
 		icon = icons.poll
+	case "invite":
+		hint = "ctrl+o mostra o grupo"
 	}
 	w := inner - 2
 	bar := sGreen.Render("▎")
@@ -487,7 +506,7 @@ func (r msgRenderer) card(c *ipc.Card, inner int) string {
 	title := c.Title
 	if title == "" {
 		title = map[string]string{"contact": "Contato", "location": "Localização", "event": "Evento",
-			"poll": "Enquete", "link": "Link"}[c.Type]
+			"poll": "Enquete", "link": "Link", "invite": "Convite de grupo"}[c.Type]
 	}
 	for i, l := range strings.Split(ansi.Wrap(title, w-2, " "), "\n") {
 		lead := icon + " "

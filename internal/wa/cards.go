@@ -13,6 +13,9 @@ import (
 
 // pollOf devolve a enquete da mensagem, seja qual for a versão.
 func pollOf(m *waE2E.Message) *waE2E.PollCreationMessage {
+	if in := m.GetPollCreationMessageV4().GetMessage(); in != nil {
+		return pollOf(in) // a V4 é um envelope
+	}
 	for _, p := range []*waE2E.PollCreationMessage{m.GetPollCreationMessage(), m.GetPollCreationMessageV2(),
 		m.GetPollCreationMessageV3(), m.GetPollCreationMessageV5(), m.GetPollCreationMessageV6()} {
 		if p != nil {
@@ -91,6 +94,8 @@ func (d *Daemon) cardOf(m *ipc.Message, pm *waE2E.Message) *ipc.Card {
 		c := eventCard(pm.GetEventMessage())
 		d.fillRSVPs(c, m)
 		return c
+	case pm.GetGroupInviteMessage() != nil:
+		return inviteCard(m, pm.GetGroupInviteMessage())
 	case pollOf(pm) != nil:
 		return d.pollCard(m, pollOf(pm))
 	case pm.GetExtendedTextMessage().GetTitle() != "" || len(pm.GetExtendedTextMessage().GetJPEGThumbnail()) > 0:

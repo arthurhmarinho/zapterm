@@ -93,6 +93,9 @@ const (
 	EvPins     = "pins"     // mudaram as fixadas do chat (Data: o JID)
 	EvAvatar   = "avatar"   // foto de perfil mudou (AvatarChange): peça de novo
 	EvStatuses = "statuses" // os status mudaram: recarregue (OpStatuses)
+	EvNames    = "names"    // nomes que podem ter mudado (Data: JID → nome)
+	EvGroup    = "group"    // participantes ou ajustes do grupo mudaram (Data: o JID)
+	EvMe       = "me"       // a sua privacidade mudou em outro aparelho
 	EvCleared  = "cleared"  // conversa limpa (Data: o JID): recarregue as mensagens
 )
 
@@ -252,7 +255,7 @@ type Message struct {
 	SenderName string `json:"sender_name"`
 	FromMe     bool   `json:"from_me"`
 	TS         int64  `json:"ts"`   // unix ms
-	Kind       string `json:"kind"` // text, image, audio, video, document, sticker, other
+	Kind       string `json:"kind"` // text, image, audio, video, document, sticker, other, revoked, KindSystem, KindWaiting
 	Text       string `json:"text"`
 	Quote      *Quote `json:"quote,omitempty"` // mensagem citada, se for resposta
 	Media      *Media `json:"media,omitempty"` // mídia já baixada, se houver
@@ -292,8 +295,16 @@ type Message struct {
 	Card *Card `json:"card,omitempty"`
 }
 
+const (
+	// KindSystem: linha do próprio zapterm (entrou, saiu, virou admin…), não é
+	// uma mensagem: não dá para responder, reagir, encaminhar nem apagar.
+	KindSystem = "system"
+	// KindWaiting: a mensagem chegou mas ainda não deu para decifrar.
+	KindWaiting = "waiting"
+)
+
 // Card é o conteúdo estruturado de uma mensagem que não é só texto ou
-// mídia. Type: contact, location, event, poll, link.
+// mídia. Type: contact, location, event, poll, link, invite.
 type Card struct {
 	Type  string   `json:"type"`
 	Title string   `json:"title"`
@@ -456,6 +467,8 @@ type Status struct {
 	State string `json:"state"` // connecting, pairing, online, offline, logged_out
 	Me    string `json:"me,omitempty"`
 	Name  string `json:"name,omitempty"` // seu nome de perfil
+	// Note: aviso fixo da conta (número bloqueado por um tempo, versão velha).
+	Note string `json:"note,omitempty"`
 	// Pair: o que a tela de login mostra (só com State "pairing").
 	Pair *PairInfo `json:"pair,omitempty"`
 }

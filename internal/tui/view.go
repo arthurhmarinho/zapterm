@@ -620,6 +620,9 @@ func (m *model) viewFooter() string {
 		help = "↑/↓ mensagem · alt+. menu · " + keyFor("reply") + " responder · " + keyFor("react") + " reagir · " + keyFor("open") + " abrir · " + keyFor("copy") + " copiar · " + keyFor("edit") + " editar · " + keyFor("delete") + " apagar · " + keyFor("forward") + " encaminhar · " + strings.ToUpper(keyFor("help")) + " ajuda"
 	}
 	left := sText2.Render(help)
+	if m.note != "" {
+		left = fg(cDanger).Bold(true).Render("⚠ " + m.note)
+	}
 	if m.flash != "" && time.Since(m.flashAt) < 6*time.Second {
 		left = fg(cDanger).Render(m.flash)
 	}

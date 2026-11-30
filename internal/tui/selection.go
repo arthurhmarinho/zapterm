@@ -50,16 +50,22 @@ func (m *model) selectedMsgs() []ipc.Message {
 	if a, b, ok := m.selRange(); ok {
 		var out []ipc.Message
 		for _, x := range m.msgs[a : b+1] {
-			if x.Kind != "revoked" {
+			if !inert(x) {
 				out = append(out, x)
 			}
 		}
 		return out
 	}
-	if msg, ok := m.selectedMsg(); ok && msg.Kind != "revoked" {
+	if msg, ok := m.selectedMsg(); ok && !inert(msg) {
 		return []ipc.Message{msg}
 	}
 	return nil
+}
+
+// inert: não dá para agir sobre ela (apagada, linha de sistema, ou ainda
+// esperando chegar).
+func inert(x ipc.Message) bool {
+	return x.Kind == "revoked" || x.Kind == ipc.KindSystem || x.Kind == ipc.KindWaiting
 }
 
 // copyRange copia a seleção como texto corrido, bom para colar em notas.

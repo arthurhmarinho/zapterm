@@ -31,6 +31,12 @@ teclado, com o visual do WhatsApp Web e as cores do seu tema.
 - **Grupos:** marcar alguém com `@` (lista de participantes enquanto você
   digita) e ver as menções em destaque; menção a você notifica mesmo em
   grupo silenciado.
+  Quem entra, sai, vira admin ou muda o grupo aparece numa linha discreta
+  (não conta como não lida nem notifica).
+- **Nada some calado:** mensagens de empresa (botões, listas, produtos,
+  pedidos), convites de grupo (`ctrl+o` entra), pagamentos e outros tipos
+  aparecem como texto ou marcador; o que ainda não deu para decifrar fica como
+  "aguardando esta mensagem" até chegar.
 - **Organizar:** fixar, arquivar, silenciar e marcar como lida pelo
   próprio zapterm (sincroniza com o celular); nova conversa digitando um
   número na busca.

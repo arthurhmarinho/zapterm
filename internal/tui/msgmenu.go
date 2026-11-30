@@ -29,7 +29,7 @@ type popMenu struct {
 
 func (m *model) openMsgMenu() tea.Cmd {
 	msg, ok := m.selectedMsg()
-	if !ok || msg.Kind == "revoked" {
+	if !ok || inert(msg) {
 		return nil
 	}
 	var opts []popOpt
@@ -87,7 +87,7 @@ func (m *model) openMsgMenu() tea.Cmd {
 // suas e dentro do prazo do WhatsApp (~60 h).
 func (m *model) openDeleteMenu() tea.Cmd {
 	msg, ok := m.selectedMsg()
-	if !ok || msg.Kind == "revoked" {
+	if !ok || msg.Kind == "revoked" || msg.Kind == ipc.KindSystem {
 		return nil
 	}
 	opts := []popOpt{{"Apagar para mim", func() tea.Cmd { return m.deleteForMe(msg) }}}
@@ -253,7 +253,7 @@ func (m *model) loadStarred() tea.Cmd {
 // estrela aparece quando o daemon confirma (EvUpdate).
 func (m *model) toggleStar() tea.Cmd {
 	msg, ok := m.selectedMsg()
-	if !ok || msg.Kind == "revoked" {
+	if !ok || inert(msg) {
 		return nil
 	}
 	on, done := "1", "mensagem favoritada"

@@ -11,6 +11,7 @@ import (
 
 	"go.mau.fi/whatsmeow/appstate"
 	"go.mau.fi/whatsmeow/proto/waCommon"
+	"go.mau.fi/whatsmeow/proto/waE2E"
 	"go.mau.fi/whatsmeow/proto/waSyncAction"
 	"go.mau.fi/whatsmeow/types"
 	"go.mau.fi/whatsmeow/types/events"
@@ -209,7 +210,46 @@ func inviteCode(link string) (string, error) {
 	return code, nil
 }
 
+// messageInvite lê o convite de grupo que veio numa mensagem ("invite:…").
+func (d *Daemon) messageInvite(ref string) (group, inviter types.JID, g *waE2E.GroupInviteMessage, err error) {
+	chat, id, ok := strings.Cut(strings.TrimPrefix(ref, inviteScheme), "|")
+	if !ok {
+		return group, inviter, nil, errors.New("convite inválido")
+	}
+	m, raw, err := d.st.Message(chat, id)
+	if err != nil {
+		return group, inviter, nil, err
+	}
+	var pm waE2E.Message
+	if len(raw) == 0 || proto.Unmarshal(raw, &pm) != nil || unwrapContent(&pm).GetGroupInviteMessage() == nil {
+		return group, inviter, nil, errors.New("essa mensagem não tem convite")
+	}
+	g = unwrapContent(&pm).GetGroupInviteMessage()
+	if exp := g.GetInviteExpiration(); exp > 0 && time.Now().Unix() > exp {
+		return group, inviter, nil, errors.New("o convite venceu; peça outro")
+	}
+	if group, err = types.ParseJID(g.GetGroupJID()); err != nil || group.Server != types.GroupServer {
+		return group, inviter, nil, errors.New("convite sem grupo")
+	}
+	inviter, err = types.ParseJID(m.Sender)
+	return group, inviter, g, err
+}
+
 func (d *Daemon) groupByLink(ctx context.Context, link string) (*ipc.GroupPreview, error) {
+	if strings.HasPrefix(link, inviteScheme) {
+		group, inviter, g, err := d.messageInvite(link)
+		if err != nil {
+			return nil, err
+		}
+		info, err := d.cli.GetGroupInfoFromInvite(ctx, group, inviter, g.GetInviteCode(), g.GetInviteExpiration())
+		if err != nil {
+			return nil, fmt.Errorf("o WhatsApp não mostrou o grupo (convite usado ou vencido?): %w", err)
+		}
+		p := &ipc.GroupPreview{Name: firstNonEmpty(info.Name, g.GetGroupName()), Topic: info.Topic,
+			Members: max(len(info.Participants), info.ParticipantCount), JID: group.String()}
+		p.Joined = d.st.Listable(p.JID)
+		return p, nil
+	}
 	code, err := inviteCode(link)
 	if err != nil {
 		return nil, err
@@ -228,6 +268,17 @@ func (d *Daemon) groupByLink(ctx context.Context, link string) (*ipc.GroupPrevie
 }
 
 func (d *Daemon) joinLink(ctx context.Context, link string) (string, error) {
+	if strings.HasPrefix(link, inviteScheme) {
+		group, inviter, g, err := d.messageInvite(link)
+		if err != nil {
+			return "", err
+		}
+		if err := d.cli.JoinGroupWithInvite(ctx, group, inviter, g.GetInviteCode(), g.GetInviteExpiration()); err != nil {
+			return "", err
+		}
+		d.ensureName(group)
+		return group.String(), nil
+	}
 	code, err := inviteCode(link)
 	if err != nil {
 		return "", err

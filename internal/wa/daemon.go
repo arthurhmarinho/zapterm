@@ -61,6 +61,10 @@ type Daemon struct {
 	uploadFn   func(context.Context, []byte, whatsmeow.MediaType) (whatsmeow.UploadResponse, error)
 	audienceFn func(context.Context) ([]types.StatusPrivacy, error)
 
+	namesMu      sync.Mutex
+	namesPending map[types.JID]bool // nomes a avisar (junta as rajadas)
+	namesTimer   *time.Timer
+
 	statusMu    sync.Mutex
 	statusTimer *time.Timer // EvStatuses esperando juntar a rajada
 }
@@ -228,6 +232,9 @@ func (d *Daemon) setStatus(state string) {
 	if state != "pairing" {
 		d.status.Pair = nil
 	}
+	if state == "online" {
+		d.status.Note = ""
+	}
 	if id := d.cli.Store.ID; id != nil {
 		d.status.Me = id.ToNonAD().String()
 		d.status.Name = d.cli.Store.PushName
@@ -269,22 +276,37 @@ func (d *Daemon) onEvent(evt any) {
 		d.onMessage(ctx, e, true)
 	case *events.HistorySync:
 		d.onHistory(ctx, e)
+	case *events.UndecryptableMessage:
+		d.onUndecryptable(ctx, e)
 	case *events.GroupInfo:
-		if e.Ephemeral != nil {
-			secs := 0
-			if e.Ephemeral.IsEphemeral {
-				secs = int(e.Ephemeral.DisappearingTimer)
-			}
-			d.setChatEphemeral(e.JID.String(), secs)
-		}
-		if e.Name != nil {
-			jid := e.JID.String()
-			if err := d.st.SetChatName(jid, e.Name.Name); err == nil {
-				d.pushChat(jid)
-			}
-		}
+		d.onGroupInfo(ctx, e)
+	case *events.JoinedGroup:
+		d.onJoinedGroup(ctx, e)
+	case *events.NewsletterJoin:
+		d.onNewsletterJoin(e)
+	case *events.NewsletterLeave:
+		d.onNewsletterLeave(e)
+	case *events.NewsletterMuteChange:
+		d.onNewsletterMute(e)
+	case *events.Contact:
+		d.nameChanged(ctx, e.JID)
+	case *events.PushName:
+		d.nameChanged(ctx, e.JID, e.JIDAlt)
+	case *events.BusinessName:
+		d.nameChanged(ctx, e.JID)
+	case *events.PushNameSetting:
+		d.onPushNameSetting(e)
+	case *events.PrivacySettings:
+		d.srv.Broadcast(ipc.EvMe, nil)
+	case *events.TemporaryBan:
+		d.log.Error("número bloqueado por um tempo", "code", e.Code, "expira", e.Expire)
+		d.setNote(banNote(e))
+	case *events.ClientOutdated:
+		d.log.Error("o WhatsApp recusou esta versão")
+		d.setNote(outdatedNote)
 	case *events.Picture:
 		d.onPicture(ctx, e)
+		d.groupPhotoLine(ctx, e)
 	case *events.Archive:
 		// O whatsmeow já gravou no ChatSettings; só avisa as TUIs.
 		d.pushChat(d.normalize(ctx, e.JID).String())
@@ -341,17 +363,21 @@ func (d *Daemon) onEvent(evt any) {
 
 func (d *Daemon) onMessage(ctx context.Context, e *events.Message, live bool) {
 	isStatus := isStatusJID(e.Info.Chat)
-	if d.onEphemeralSetting(ctx, e) || d.onPollVote(ctx, e) || d.onEventResponse(ctx, e) || d.onPinMessage(ctx, e) || d.onKeepInChat(ctx, e) {
+	unwrapEvent(e)
+	chat := d.normalize(ctx, e.Info.Chat)
+	if d.onEphemeralSetting(ctx, e) || d.onPollVote(ctx, e) || d.onEventResponse(ctx, e) || d.onPinMessage(ctx, e) ||
+		d.onKeepInChat(ctx, e) || d.onChange(ctx, e, live) { // edição, remoção ou reação: muda outra mensagem
+		d.dropPending(chat.String(), e.Info.ID)
 		return
-	}
-	if d.onChange(ctx, e, live) {
-		return // edição, remoção ou reação: muda outra mensagem
 	}
 	kind, text := describe(e.Message)
+	if e.Message.GetCallLogMesssage() != nil && chat.Server != types.GroupServer {
+		kind = "" // conversa individual: a linha sai dos eventos da chamada
+	}
 	if kind == "" {
+		d.dropPending(chat.String(), e.Info.ID)
 		return
 	}
-	chat := d.normalize(ctx, e.Info.Chat)
 	sender := d.normalize(ctx, e.Info.Sender)
 	m := ipc.Message{
 		ID:         e.Info.ID,
@@ -386,6 +412,12 @@ func (d *Daemon) onMessage(ctx context.Context, e *events.Message, live bool) {
 		m.SenderName = "você"
 	}
 	isGroup := chat.Server == types.GroupServer
+	if from := e.Info.Chat.ToNonAD(); from != chat {
+		d.dropPending(from.String(), m.ID) // a linha ficou pelo LID, antes de o número ser conhecido
+	}
+	if !isStatus && d.fillPending(ctx, m, raw) {
+		return // era esperada: já contou e notificou
+	}
 	isNew, err := d.st.SaveMessage(m, raw, isGroup, live && !m.FromMe)
 	if err != nil {
 		d.log.Error("gravando mensagem", "err", err)
@@ -663,10 +695,17 @@ func (d *Daemon) chatSettings(ctx context.Context, jid types.JID) types.LocalCha
 }
 
 func (d *Daemon) fillName(ctx context.Context, c *ipc.Chat) {
+	jid, err := types.ParseJID(c.JID)
+	if err == nil && (jid.Server == types.DefaultUserServer || jid.Server == types.HiddenUserServer) {
+		// Pessoa: o nome da agenda vale mais que o gravado no pareamento, que
+		// não acompanha quando você renomeia o contato.
+		if n := d.knownName(ctx, jid); n != "" && (c.Name == "" || !strings.HasPrefix(n, "~")) {
+			c.Name = n
+		}
+	}
 	if c.Name != "" {
 		return
 	}
-	jid, err := types.ParseJID(c.JID)
 	if err != nil {
 		c.Name = c.JID
 		return
@@ -752,6 +791,9 @@ func (d *Daemon) handle(conn uint64, req ipc.Request) (res any, err error) {
 	}
 	if !statusOpAllowed(req) {
 		return nil, errStatusSend
+	}
+	if err := d.lineOpAllowed(req); err != nil {
+		return nil, err
 	}
 	switch req.Op {
 	case ipc.OpPairPhone:
@@ -1004,6 +1046,9 @@ func (d *Daemon) replyContext(chat, replyTo string) (*waE2E.ContextInfo, *ipc.Qu
 	if err != nil {
 		return nil, nil, fmt.Errorf("mensagem respondida não encontrada: %w", err)
 	}
+	if orig.Kind == ipc.KindSystem || orig.Kind == ipc.KindWaiting {
+		return nil, nil, errOwnLine
+	}
 	// O celular mostra a citação a partir de QuotedMessage. Com o
 	// protobuf original vai a mensagem exata (com miniatura, se for foto);
 	// sem ele (history sync antigo), vai só o texto.
@@ -1113,7 +1158,7 @@ func (d *Daemon) markRead(ctx context.Context, chat string) error {
 	}
 	bySender := map[string][]types.MessageID{}
 	for _, m := range msgs {
-		if !m.FromMe {
+		if !m.FromMe && !ownLine(m) {
 			bySender[m.Sender] = append(bySender[m.Sender], m.ID)
 		}
 	}

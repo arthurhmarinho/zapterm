@@ -285,8 +285,9 @@ func (s *Store) SaveMessage(m ipc.Message, raw []byte, isGroup, incUnread bool) 
 		return false, tx.Commit()
 	}
 
-	if m.Chat == StatusChat {
-		return true, tx.Commit() // status não cria conversa
+	if m.Chat == StatusChat || m.Kind == ipc.KindSystem {
+		// Status não cria conversa; linha de sistema não sobe a dela.
+		return true, tx.Commit()
 	}
 	unread := 0
 	if incUnread {
@@ -302,6 +303,86 @@ func (s *Store) SaveMessage(m ipc.Message, raw []byte, isGroup, incUnread bool) 
 			unread    = chats.unread + excluded.unread,
 			is_group  = excluded.is_group`,
 		m.Chat, isGroup, m.TS, preview(m, isGroup), unread)
+	if err != nil {
+		return false, err
+	}
+	return true, tx.Commit()
+}
+
+// ReplacePending põe a mensagem no lugar da linha "aguardando" de mesmo ID,
+// e a prévia da conversa junto. Só esse tipo de linha é trocado: devolve false
+// (sem mexer em nada) para qualquer outra. O contador de não lidas não muda,
+// porque a linha já contou.
+func (s *Store) ReplacePending(m ipc.Message, raw []byte) (bool, error) {
+	if m.Kind == ipc.KindWaiting {
+		return false, nil
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return false, err
+	}
+	defer tx.Rollback()
+	var q ipc.Quote
+	if m.Quote != nil {
+		q = *m.Quote
+	}
+	res, err := tx.Exec(`UPDATE messages SET sender = ?, sender_name = ?, from_me = ?, kind = ?, text = ?,
+		quote_id = ?, quote_sender = ?, quote_text = ?, raw = ?, expire_ts = ?
+		WHERE chat = ? AND id = ? AND kind = 'waiting'`,
+		m.Sender, m.SenderName, m.FromMe, m.Kind, m.Text, q.ID, q.Sender, q.Text, raw, m.Expires, m.Chat, m.ID)
+	if err != nil {
+		return false, err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return false, nil
+	}
+	var isGroup bool
+	var ts int64
+	err = tx.QueryRow(`SELECT c.is_group, m.ts FROM messages m JOIN chats c ON c.jid = m.chat
+		WHERE m.chat = ? AND m.id = ?`, m.Chat, m.ID).Scan(&isGroup, &ts)
+	if err == nil {
+		if _, err := tx.Exec(`UPDATE chats SET last_text = ? WHERE jid = ? AND last_ts = ?`,
+			preview(m, isGroup), m.Chat, ts); err != nil {
+			return false, err
+		}
+	}
+	return true, tx.Commit()
+}
+
+// DropPending tira a linha "aguardando" (a retransmissão não era conteúdo),
+// com a não lida que ela contou e a prévia.
+func (s *Store) DropPending(chat, id string) (bool, error) {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return false, err
+	}
+	defer tx.Rollback()
+	var fromMe bool
+	err = tx.QueryRow(`SELECT from_me FROM messages WHERE chat = ? AND id = ? AND kind = 'waiting'`, chat, id).Scan(&fromMe)
+	if err == sql.ErrNoRows {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if _, err := tx.Exec(`DELETE FROM messages WHERE chat = ? AND id = ? AND kind = 'waiting'`, chat, id); err != nil {
+		return false, err
+	}
+	if !fromMe {
+		if _, err := tx.Exec(`UPDATE chats SET unread = MAX(0, unread - 1) WHERE jid = ?`, chat); err != nil {
+			return false, err
+		}
+	}
+	var m ipc.Message
+	var isGroup bool
+	err = tx.QueryRow(`SELECT m.sender_name, m.from_me, m.text, c.is_group FROM messages m
+		JOIN chats c ON c.jid = m.chat WHERE m.chat = ? AND m.kind != 'system' ORDER BY m.ts DESC LIMIT 1`, chat).
+		Scan(&m.SenderName, &m.FromMe, &m.Text, &isGroup)
+	if err == nil {
+		_, err = tx.Exec(`UPDATE chats SET last_text = ? WHERE jid = ?`, preview(m, isGroup), chat)
+	} else if err == sql.ErrNoRows {
+		_, err = tx.Exec(`UPDATE chats SET last_text = '' WHERE jid = ?`, chat)
+	}
 	if err != nil {
 		return false, err
 	}
@@ -348,7 +429,7 @@ func (s *Store) MarkReadUpTo(chat string, ids []string) (bool, error) {
 		return false, err
 	}
 	_, err := s.db.Exec(`UPDATE chats SET unread = (
-			SELECT COUNT(*) FROM messages WHERE chat = ? AND from_me = 0 AND ts > ? AND kind != 'revoked'
+			SELECT COUNT(*) FROM messages WHERE chat = ? AND from_me = 0 AND ts > ? AND kind NOT IN ('revoked', 'system')
 		) WHERE jid = ?`, chat, last.Int64, chat)
 	return err == nil, err
 }
@@ -661,7 +742,7 @@ func (s *Store) ClearChat(chat string, upTo int64, keepStarred bool) (int, error
 	var m ipc.Message
 	var isGroup bool
 	err = tx.QueryRow(`SELECT m.sender_name, m.from_me, m.ts, m.kind, m.text, c.is_group FROM messages m
-		JOIN chats c ON c.jid = m.chat WHERE m.chat = ? ORDER BY m.ts DESC LIMIT 1`, chat).
+		JOIN chats c ON c.jid = m.chat WHERE m.chat = ? AND m.kind != 'system' ORDER BY m.ts DESC LIMIT 1`, chat).
 		Scan(&m.SenderName, &m.FromMe, &m.TS, &m.Kind, &m.Text, &isGroup)
 	switch {
 	case err == sql.ErrNoRows:
@@ -689,7 +770,7 @@ func (s *Store) DeleteMessage(chat, id string) error {
 // um pedido de histórico ao celular, que manda as anteriores a ela).
 func (s *Store) NewerThan(chat string, ts int64) (ipc.Message, error) {
 	return scanMessage(s.db.QueryRow(`SELECT `+msgCols+` FROM messages WHERE chat = ? AND ts > ?
-		ORDER BY ts ASC LIMIT 1`, chat, ts))
+		AND kind != 'system' ORDER BY ts ASC LIMIT 1`, chat, ts))
 }
 
 // galleryChat filtra a galeria pelo chat; chat "" é a central de mídia,
@@ -845,7 +926,7 @@ func (s *Store) SearchMessages(f SearchFilter, match func(string) bool, limit in
 		}
 		where = append(where, w)
 	default:
-		where = append(where, `kind NOT IN ('revoked', 'sticker', 'audio') AND text != ''`)
+		where = append(where, `kind NOT IN ('revoked', 'sticker', 'audio', 'system', 'waiting') AND text != ''`)
 	}
 	if f.Chat != "" {
 		where, args = append(where, "chat = ?"), append(args, f.Chat)

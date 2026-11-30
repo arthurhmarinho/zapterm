@@ -86,6 +86,9 @@ func qrBox(link string) string {
 // ---------- link recebido ----------
 
 func isInviteLink(u string) bool {
+	if strings.HasPrefix(u, "invite:") {
+		return true // convite dentro de uma mensagem; o daemon é quem lê
+	}
 	p, err := url.Parse(u)
 	return err == nil && strings.HasSuffix(p.Host, "chat.whatsapp.com") && strings.Trim(p.Path, "/") != ""
 }

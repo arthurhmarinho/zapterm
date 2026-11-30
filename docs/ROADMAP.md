@@ -206,6 +206,12 @@ filtro.
   publica), "visto" grava, `EvStatuses`, silenciados (`UserStatusMute`),
   cores do texto, publicar foto/vídeo com a audiência à vista
   (`GetStatusPrivacy`), quem viu e apagar o seu.
+- [x] **Dados que se perdiam ou envelheciam**: nomes ao vivo (`Contact`,
+  `PushName`, `BusinessName`), `JoinedGroup`, canais seguidos ou silenciados no
+  celular, linhas de sistema do `GroupInfo`, tipos de mensagem sem desenho
+  (`msgFields`), `UndecryptableMessage` ("aguardando"), aviso de bloqueio
+  temporário e de versão velha. Dois testes de guarda: todo evento e todo
+  campo de `waE2E.Message` do whatsmeow têm destino declarado.
 
 ## Fora do escopo
 

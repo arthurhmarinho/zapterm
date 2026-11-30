@@ -231,7 +231,7 @@ func (m *model) onKey(k tea.KeyPressMsg) tea.Cmd {
 	case "alt+w":
 		return m.startForward()
 	case "ctrl+e":
-		if m.active != "" && m.sel() >= 0 && m.msgs[m.sel()].Kind != "revoked" {
+		if m.active != "" && m.sel() >= 0 && !inert(m.msgs[m.sel()]) {
 			m.reacting, m.picking = true, false
 			m.layout()
 		}
@@ -513,6 +513,9 @@ func (m *model) startReply() tea.Cmd {
 		return nil
 	}
 	msg := m.msgs[i]
+	if msg.Kind == ipc.KindSystem || msg.Kind == ipc.KindWaiting {
+		return nil
+	}
 	m.replyTo = &msg
 	m.layout()
 	return nil
