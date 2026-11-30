@@ -56,8 +56,10 @@ type Daemon struct {
 	desk           *desktop // servidor de notificações (D-Bus); nil sem sessão gráfica
 	cfg            config.Config
 
-	// sendFn troca o envio nos testes; nil = o whatsmeow.
-	sendFn func(context.Context, types.JID, *waE2E.Message) (whatsmeow.SendResponse, error)
+	// Trocam a rede nos testes; nil = o whatsmeow.
+	sendFn     func(context.Context, types.JID, *waE2E.Message) (whatsmeow.SendResponse, error)
+	uploadFn   func(context.Context, []byte, whatsmeow.MediaType) (whatsmeow.UploadResponse, error)
+	audienceFn func(context.Context) ([]types.StatusPrivacy, error)
 
 	statusMu    sync.Mutex
 	statusTimer *time.Timer // EvStatuses esperando juntar a rajada
@@ -318,6 +320,8 @@ func (d *Daemon) onEvent(evt any) {
 		}
 	case *events.ClearChat:
 		d.onClearChat(ctx, e)
+	case *events.UserStatusMute:
+		d.onStatusMute(ctx, e)
 	case *events.Star:
 		d.onStar(ctx, e)
 	case *events.DeleteForMe:
@@ -562,17 +566,17 @@ func (d *Daemon) fillSenders(ctx context.Context, msgs []ipc.Message) {
 		m := &msgs[i]
 		if m.FromMe {
 			m.SenderName = "você"
-			continue
-		}
-		name, ok := cache[m.Sender]
-		if !ok {
-			if jid, err := types.ParseJID(m.Sender); err == nil {
-				name = d.knownName(ctx, jid)
+		} else {
+			name, ok := cache[m.Sender]
+			if !ok {
+				if jid, err := types.ParseJID(m.Sender); err == nil {
+					name = d.knownName(ctx, jid)
+				}
+				cache[m.Sender] = name
 			}
-			cache[m.Sender] = name
-		}
-		if name != "" {
-			m.SenderName = name
+			if name != "" {
+				m.SenderName = name
+			}
 		}
 		if q := m.Quote; q != nil {
 			q.SenderName = d.senderLabel(ctx, q.Sender, cache)
@@ -846,7 +850,13 @@ func (d *Daemon) handle(conn uint64, req ipc.Request) (res any, err error) {
 	case ipc.OpViewStatus:
 		return nil, d.viewStatus(ctx, req.Chat, req.Options)
 	case ipc.OpPostStatus:
-		return nil, d.postStatus(ctx, req.Text)
+		pctx, pcancel := context.WithTimeout(context.Background(), 10*time.Minute) // vídeo grande demora a subir
+		defer pcancel()
+		return nil, d.postStatus(pctx, req.Text, req.Path)
+	case ipc.OpAudience:
+		return d.audience(ctx)
+	case ipc.OpDelStatus:
+		return nil, d.deleteStatus(ctx, req.Msg)
 	case ipc.OpEventRSVP:
 		return nil, d.eventRSVP(ctx, req.Chat, req.Msg, req.Text)
 	case ipc.OpSubGroups:

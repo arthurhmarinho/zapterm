@@ -143,7 +143,11 @@ func (m *model) newField(label, placeholder string) formField {
 	in := tea.New()
 	in.Prompt = ""
 	in.Placeholder = placeholder
-	in.SetWidth(max(10, m.geom().chatW-24))
+	w := m.geom0chatW()
+	if m.formFloats() {
+		w = m.floatW()
+	}
+	in.SetWidth(max(10, w-24))
 	return formField{label: label, in: in}
 }
 
@@ -296,7 +300,10 @@ func (m *model) viewForm(w int) string {
 		}
 		lines = append(lines, "  "+mark+label+" "+x.in.View())
 	}
-	return "\n" + ansi.Truncate(strings.Join(lines, "\n"), w*len(lines), "")
+	for i, l := range lines {
+		lines[i] = ansi.Truncate(l, w, "")
+	}
+	return "\n" + strings.Join(lines, "\n")
 }
 
 // ---------- contato ----------

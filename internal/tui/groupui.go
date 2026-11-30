@@ -110,9 +110,8 @@ func (m *model) openGroupAdmin() tea.Cmd {
 			popOpt{"Mudar nome…", field("name", "Nome", p.Name)},
 			popOpt{"Mudar descrição…", field("topic", "Descrição", p.About)},
 			popOpt{"Trocar foto…", func() tea.Cmd {
-				m.groupPhotoFor = chat
 				m.setFlash("escolha a foto na janela que abriu…")
-				return chooseFile(true)
+				return chooseFileAs("Foto do grupo", true, func(paths []string) tea.Msg { return groupPhotoMsg{chat, paths[0]} })
 			}})
 		if p.Photo != nil {
 			opts = append(opts, popOpt{"Tirar a foto", func() tea.Cmd { return set("photo", "", "foto do grupo removida") }})
@@ -159,6 +158,9 @@ func (m *model) openGroupAdmin() tea.Cmd {
 }
 
 type groupChangedMsg struct{ chat, done string }
+
+// groupPhotoMsg: foto escolhida para o grupo.
+type groupPhotoMsg struct{ chat, path string }
 
 type groupReqsMsg struct {
 	chat string

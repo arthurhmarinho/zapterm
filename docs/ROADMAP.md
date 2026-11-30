@@ -201,8 +201,15 @@ filtro.
   `Picture` (ponteiro). Só baixa por `DirectPath` absoluto com assinatura
   (o host quem escolhe é o whatsmeow) ou por HTTPS em `*.whatsapp.net`;
   fora disso ficam as iniciais. Falta conferir com a conta real.
+- [x] **Status como seção** ("Conversas · Status ●N" no título, `alt+r`):
+  status não vira conversa nem recebe envio por engano (só `status.go`
+  publica), "visto" grava, `EvStatuses`, silenciados (`UserStatusMute`),
+  cores do texto, publicar foto/vídeo com a audiência à vista
+  (`GetStatusPrivacy`), quem viu e apagar o seu.
 
 ## Fora do escopo
+
+- **Curtir ou reagir a status**: a reação poderia ir para a lista toda.
 
 - **Chamadas de voz/vídeo**, compartilhar tela, sala de espera,
   transferir chamada: o whatsmeow só tem a sinalização, não a mídia.

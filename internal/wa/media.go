@@ -433,27 +433,65 @@ func (d *Daemon) sendImage(ctx context.Context, chat, path, caption, replyTo str
 	if err != nil {
 		return nil, fmt.Errorf("chat inválido: %w", err)
 	}
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return nil, err
-	}
-	src, _, err := image.Decode(bytes.NewReader(data))
-	if err != nil {
-		return nil, fmt.Errorf("não é uma imagem: %w", err)
-	}
-	full, w, h := scaleJPEG(src, sendMaxPx, 85)
-	if o.HD {
-		full, w, h = scaleJPEG(src, sendHDMaxPx, 92) // HD: só reduz o que passa de 4096 px
-	}
-	thumb, _, _ := scaleJPEG(src, 72, 60)
-
-	up, err := d.cli.Upload(ctx, full, whatsmeow.MediaImage)
-	if err != nil {
-		return nil, fmt.Errorf("upload: %w", err)
-	}
 	ci, quote, err := d.replyContext(chat, replyTo)
 	if err != nil {
 		return nil, err
+	}
+	im, full, err := d.prepareImage(ctx, path, caption, o.HD)
+	if err != nil {
+		return nil, err
+	}
+	im.ContextInfo = ci
+	m := ipc.Message{Kind: "image", Text: tag("imagem", im.GetCaption()), Quote: quote}
+	msg := &waE2E.Message{ImageMessage: im}
+	if o.Once {
+		// Visualização única: some do outro lado depois de aberta.
+		im.ViewOnce = proto.Bool(true)
+		msg = &waE2E.Message{ViewOnceMessageV2: &waE2E.FutureProofMessage{Message: msg}}
+		return d.sendAndStore(ctx, jid, msg, ipc.Message{Kind: "other", Text: "[visualização única]", Quote: quote}, nil)
+	}
+	withAssoc(msg, o)
+	return d.sendAndStore(ctx, jid, msg, m, func(id string) *ipc.Media {
+		return cacheSentImage(id, full)
+	})
+}
+
+// cacheSentImage põe a foto enviada no cache com o ID definitivo: aparece na
+// hora, sem baixar.
+func cacheSentImage(id string, full []byte) *ipc.Media {
+	base, err := mediaBase(id)
+	if err != nil {
+		return nil
+	}
+	md := &ipc.Media{Mime: "image/jpeg", Path: base + ".jpg", Preview: base + ".preview.png"}
+	if os.WriteFile(md.Path, full, 0o600) != nil {
+		return nil
+	}
+	if md.Width, md.Height, err = writePreview(full, md.Preview); err != nil {
+		md.Preview = ""
+	}
+	return md
+}
+
+// prepareImage lê a imagem, converte para JPEG (o que o app espera) e sobe;
+// falta só mandar. Devolve também o JPEG enviado.
+func (d *Daemon) prepareImage(ctx context.Context, path, caption string, hd bool) (*waE2E.ImageMessage, []byte, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, nil, err
+	}
+	src, _, err := image.Decode(bytes.NewReader(data))
+	if err != nil {
+		return nil, nil, fmt.Errorf("não é uma imagem: %w", err)
+	}
+	full, w, h := scaleJPEG(src, sendMaxPx, 85)
+	if hd {
+		full, w, h = scaleJPEG(src, sendHDMaxPx, 92) // HD: só reduz o que passa de 4096 px
+	}
+	thumb, _, _ := scaleJPEG(src, 72, 60)
+	up, err := d.upload(ctx, full, whatsmeow.MediaImage)
+	if err != nil {
+		return nil, nil, fmt.Errorf("upload: %w", err)
 	}
 	im := &waE2E.ImageMessage{
 		Mimetype:      proto.String("image/jpeg"),
@@ -466,35 +504,36 @@ func (d *Daemon) sendImage(ctx context.Context, chat, path, caption, replyTo str
 		Width:         proto.Uint32(uint32(w)),
 		Height:        proto.Uint32(uint32(h)),
 		JPEGThumbnail: thumb,
-		ContextInfo:   ci,
 	}
 	if caption = strings.TrimSpace(caption); caption != "" {
 		im.Caption = proto.String(caption)
 	}
-	m := ipc.Message{Kind: "image", Text: tag("imagem", caption), Quote: quote}
-	msg := &waE2E.Message{ImageMessage: im}
-	if o.Once {
-		// Visualização única: some do outro lado depois de aberta.
-		im.ViewOnce = proto.Bool(true)
-		msg = &waE2E.Message{ViewOnceMessageV2: &waE2E.FutureProofMessage{Message: msg}}
-		return d.sendAndStore(ctx, jid, msg, ipc.Message{Kind: "other", Text: "[visualização única]", Quote: quote}, nil)
+	return im, full, nil
+}
+
+// prepareVideo sobe o MP4; falta só mandar.
+func (d *Daemon) prepareVideo(ctx context.Context, path, caption string, data []byte) (*waE2E.VideoMessage, error) {
+	up, err := d.upload(ctx, data, whatsmeow.MediaVideo)
+	if err != nil {
+		return nil, fmt.Errorf("upload: %w", err)
 	}
-	withAssoc(msg, o)
-	return d.sendAndStore(ctx, jid, msg, m, func(id string) *ipc.Media {
-		// Já entra no cache com o ID definitivo: aparece no balão na hora.
-		base, err := mediaBase(id)
-		if err != nil {
-			return nil
-		}
-		md := &ipc.Media{Mime: "image/jpeg", Path: base + ".jpg", Preview: base + ".preview.png"}
-		if os.WriteFile(md.Path, full, 0o600) != nil {
-			return nil
-		}
-		if md.Width, md.Height, err = writePreview(full, md.Preview); err != nil {
-			md.Preview = ""
-		}
-		return md
-	})
+	vm := &waE2E.VideoMessage{
+		Mimetype: proto.String("video/mp4"), URL: proto.String(up.URL), DirectPath: proto.String(up.DirectPath),
+		MediaKey: up.MediaKey, FileEncSHA256: up.FileEncSHA256, FileSHA256: up.FileSHA256,
+		FileLength: proto.Uint64(up.FileLength), Seconds: proto.Uint32(uint32(mediaSeconds(ctx, path))),
+	}
+	if caption = strings.TrimSpace(caption); caption != "" {
+		vm.Caption = proto.String(caption)
+	}
+	return vm, nil
+}
+
+// upload sobe um arquivo (ou usa o falso dos testes).
+func (d *Daemon) upload(ctx context.Context, data []byte, kind whatsmeow.MediaType) (whatsmeow.UploadResponse, error) {
+	if d.uploadFn != nil {
+		return d.uploadFn(ctx, data, kind)
+	}
+	return d.cli.Upload(ctx, data, kind)
 }
 
 func scaleJPEG(src image.Image, maxSide, quality int) ([]byte, int, int) {

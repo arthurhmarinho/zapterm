@@ -55,6 +55,9 @@ func (m *model) onKey(k tea.KeyPressMsg) tea.Cmd {
 	if m.status == "pairing" {
 		return m.keyLogin(s) // sem sessão: só a tela de login
 	}
+	if m.stories != nil {
+		return m.keyStatus(s)
+	}
 	if m.meOpen && !m.searching {
 		if s == "tab" || s == "shift+tab" || s == "ctrl+p" {
 			m.closeMe() // sair para a lista ou a busca fecha a tela
@@ -64,9 +67,6 @@ func (m *model) onKey(k tea.KeyPressMsg) tea.Cmd {
 	}
 	if m.chans != nil && !m.searching {
 		return m.keyChannelDir(k)
-	}
-	if m.stories != nil && !m.searching {
-		return m.keyStatus(s)
 	}
 	if m.galleryShown() && !m.searching {
 		return m.keyGallery(s)
@@ -258,7 +258,7 @@ func (m *model) onKey(k tea.KeyPressMsg) tea.Cmd {
 	case "alt+y":
 		return m.openMe()
 	case "alt+r":
-		return m.openStatus()
+		return m.toggleStatus()
 	case "alt+s":
 		return m.toggleStar()
 	case "alt+p":
@@ -559,6 +559,9 @@ func (m *model) onClick(c tea.MouseClickMsg) tea.Cmd {
 	}
 	g := m.geom()
 	x, y := c.X, c.Y
+	if m.stories != nil {
+		return m.clickStatus(g, x, y)
+	}
 	if x < g.listW {
 		return m.clickList(g, x, y, c)
 	}
@@ -570,9 +573,6 @@ func (m *model) onClick(c tea.MouseClickMsg) tea.Cmd {
 	}
 	if m.chans != nil {
 		return m.clickChannelDir(y)
-	}
-	if m.stories != nil {
-		return m.clickStatus(g, x, y)
 	}
 	if m.galleryShown() && m.gallery.all() {
 		if y <= 1 {
@@ -713,8 +713,8 @@ func (m *model) clickList(g geometry, x, y int, c tea.MouseClickMsg) tea.Cmd {
 	switch {
 	case y == g.titleY && m.archived:
 		m.setArchived(false)
-	case y <= g.titleY+1 && m.me != "":
-		return m.openMe() // clique no seu nome: tela "Eu"
+	case y <= g.titleY+1 && !m.archived:
+		return m.clickTitle(x, y) // uma seção, ou o seu nome (tela "Eu")
 	case y >= g.searchY && y < g.searchY+3:
 		m.startSearch()
 	case y == g.chipsY && !m.archived:
@@ -753,6 +753,9 @@ func (m *model) onWheel(w tea.MouseWheelMsg) tea.Cmd {
 	default:
 		return nil
 	}
+	if m.stories != nil {
+		return m.wheelStatus(g, w.X, sign(d))
+	}
 	if w.X < g.listW {
 		// A roda rola a lista sem mexer na seleção.
 		step := 1
@@ -768,8 +771,6 @@ func (m *model) onWheel(w tea.MouseWheelMsg) tea.Cmd {
 	case m.chans != nil:
 		m.chans.move(sign(d))
 		return nil
-	case m.stories != nil:
-		return m.wheelStatus(sign(d))
 	case m.meOpen, m.galleryShown(), m.profileOpen:
 		return nil
 	}

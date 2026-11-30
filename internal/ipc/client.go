@@ -118,7 +118,7 @@ func callTimeout(op string) time.Duration {
 		return 2 * time.Second
 	case OpShutdown:
 		return 5 * time.Second
-	case OpSendFile, OpTranscribe:
+	case OpSendFile, OpPostStatus, OpTranscribe:
 		return 11 * time.Minute // upload grande; transcrição de áudio longo na CPU
 	case OpMedia, OpSendImage, OpStickers, OpSendSticker, OpSendAudio:
 		return 4 * time.Minute

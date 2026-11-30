@@ -128,17 +128,18 @@ type model struct {
 	pendingDel     *pendingDelete  // apagar para mim esperando os 5 s de desfazer
 	recReview      *recReview      // gravação parada esperando você ouvir e decidir
 
-	editing       *ipc.Message  // mensagem sua sendo editada (alt+e)
-	chans         *chanDir      // explorar canais
-	stories       *stories      // tela de status (alt+r)
-	lists         []ipc.List    // listas do celular
-	listID        string        // lista do filtro tabLists
-	newGroup      *[]ipc.Chat   // novo grupo: a busca escolhe as pessoas
-	groupPhotoFor string        // o seletor de arquivos escolhe a foto deste grupo
-	forwarding    []ipc.Message // a encaminhar (alt+w): a busca escolhe os destinos
-	fwdTargets    []ipc.Chat    // destinos marcados (até 5)
-	selAnchor     int           // começo da seleção de várias (shift+↑/↓); -1 = sem
-	help          bool          // tela de ajuda (F1)
+	editing    *ipc.Message  // mensagem sua sendo editada (alt+e)
+	chans      *chanDir      // explorar canais
+	stories    *stories      // seção Status aberta (alt+r)
+	statuses   []ipc.Message // status das últimas 24 h
+	statusNew  int           // pessoas com status não vistos (●N no título)
+	lists      []ipc.List    // listas do celular
+	listID     string        // lista do filtro tabLists
+	newGroup   *[]ipc.Chat   // novo grupo: a busca escolhe as pessoas
+	forwarding []ipc.Message // a encaminhar (alt+w): a busca escolhe os destinos
+	fwdTargets []ipc.Chat    // destinos marcados (até 5)
+	selAnchor  int           // começo da seleção de várias (shift+↑/↓); -1 = sem
+	help       bool          // tela de ajuda (F1)
 
 	menu          *chatMenu         // menu do chat (alt+m)
 	keyRemap      map[string]string // teclas do config → teclas padrão
@@ -308,7 +309,7 @@ func newSearch() textinput.Model {
 }
 
 func (m *model) Init() tea.Cmd {
-	return tea.Batch(m.loadChats(), m.loadStatus(), waitEvent(m.cli))
+	return tea.Batch(m.loadChats(), m.loadStatus(), m.loadStatuses(), waitEvent(m.cli))
 }
 
 // ---------- comandos (rodam fora do loop de UI) ----------
@@ -378,7 +379,7 @@ func (m *model) send(req ipc.Request) tea.Cmd {
 // mensagem que você já está vendo.
 func (m *model) syncViewing() tea.Cmd {
 	want := ""
-	if m.termFocused {
+	if m.chatVisible() {
 		want = m.active
 	}
 	if want == m.sentViewing {
@@ -406,11 +407,12 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// Desenha o painel agora, para as transmissões das fotos dele saírem
 		// neste Update (a ordem é a do View).
 		switch {
+		case m.stories != nil:
+			m.viewStatusList(m.geom())
+			m.viewStatus(m.geom())
 		case m.meOpen:
 			m.viewMe(m.geom())
 		case m.chans != nil:
-		case m.stories != nil:
-			m.viewStatus(m.geom())
 		case m.gallery != nil:
 			m.viewGallery(m.geom())
 		case m.profileOpen:
@@ -472,6 +474,11 @@ func (m *model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			f.fields[f.idx].in, cmd = f.fields[f.idx].in.Update(msg)
 			return m, cmd
 		}
+		if m.stories != nil {
+			// Arquivo arrastado vira status (com confirmação); texto colado não
+			// pode cair na caixa da conversa escondida.
+			return m, m.onStatusPicked(droppedFiles(msg.Content))
+		}
 		// Arquivo arrastado para o kitty chega como o caminho colado.
 		if files := droppedFiles(msg.Content); len(files) > 0 && m.active != "" && !m.searching {
 			m.setAttachments(files)
@@ -505,7 +512,7 @@ func (m *model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.imgs.refocus(time.Now())
 		m.releaseAvatars(avatarFocusAge)
 		cmds := []tea.Cmd{m.syncViewing()}
-		if m.activeChat.Unread > 0 {
+		if m.activeChat.Unread > 0 && m.chatVisible() {
 			// Voltou para a janela com mensagem nova no chat aberto.
 			cmds = append(cmds, m.markRead(m.active))
 		}
@@ -639,12 +646,10 @@ func (m *model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.onPairCode(string(msg))
 		return m, nil
 
+	case groupPhotoMsg:
+		return m, m.call(ipc.Request{Op: ipc.OpGroupSet, Chat: msg.chat, Text: "photo", Options: []string{msg.path}}, nil,
+			func() tea.Msg { return groupChangedMsg{chat: msg.chat, done: "foto do grupo trocada"} })
 	case chosenMsg:
-		if chat := m.groupPhotoFor; chat != "" {
-			m.groupPhotoFor = ""
-			return m, m.call(ipc.Request{Op: ipc.OpGroupSet, Chat: chat, Text: "photo", Options: []string{msg[0]}}, nil,
-				func() tea.Msg { return groupChangedMsg{chat: chat, done: "foto do grupo trocada"} })
-		}
 		m.setAttachments(msg)
 		return m, nil
 	case groupChangedMsg:
@@ -655,17 +660,24 @@ func (m *model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case followedMsg:
 		return m, m.onFollowed(msg)
 	case statusesMsg:
-		m.onStatuses(msg)
+		return m, m.onStatuses(msg)
+	case statusErrMsg:
+		m.onStatusErr(msg)
 		return m, nil
 	case statusMediaMsg:
 		m.onStatusMedia(msg)
 		return m, nil
-	case statusPostedMsg:
-		m.setFlash("status publicado")
-		if m.stories != nil {
-			return m, m.loadStatuses()
-		}
+	case statusPickedMsg:
+		return m, m.onStatusPicked(msg)
+	case audienceMsg:
+		m.onAudience(msg)
 		return m, nil
+	case viewersMsg:
+		m.onViewers(msg)
+		return m, nil
+	case statusDoneMsg:
+		m.setFlash(string(msg))
+		return m, m.loadStatuses()
 	case subGroupsMsg:
 		m.onSubGroups(msg)
 		return m, nil
@@ -774,9 +786,7 @@ func (m *model) reloadAll() tea.Cmd {
 		m.gap, m.msgSel = false, -1 // as mensagens recarregam do fim
 		cmds = append(cmds, m.loadMessages(m.active, 0), m.loadPins(m.active), m.loadAdmin(m.active))
 	}
-	if m.stories != nil {
-		cmds = append(cmds, m.loadStatuses())
-	}
+	cmds = append(cmds, m.loadStatuses())
 	if m.tab == tabStarred {
 		cmds = append(cmds, m.loadStarred())
 	}
@@ -799,15 +809,9 @@ func (m *model) onEvent(f ipc.Frame) tea.Cmd {
 			return m.onStatus(st)
 		}
 	case ipc.EvStatuses:
-		if m.stories != nil {
-			return m.loadStatuses()
-		}
+		return m.loadStatuses()
 	case ipc.EvReload:
-		cmds := []tea.Cmd{m.loadChats(), m.reloadGallery(), m.afterRefetch()}
-		if m.stories != nil {
-			cmds = append(cmds, m.loadStatuses())
-		}
-		return tea.Batch(cmds...)
+		return tea.Batch(m.loadChats(), m.reloadGallery(), m.afterRefetch(), m.loadStatuses())
 	case ipc.EvChat:
 		var c ipc.Chat
 		if json.Unmarshal(f.Data, &c) != nil || c.JID == statusChat {
@@ -885,7 +889,7 @@ func (m *model) onEvent(f ipc.Frame) tea.Cmd {
 		}
 		m.refreshMessages(m.vp.AtBottom() || msg.FromMe)
 		cmds := []tea.Cmd{m.autoStickers([]ipc.Message{msg})}
-		if !msg.FromMe && m.termFocused {
+		if !msg.FromMe && m.chatVisible() {
 			// Chat aberto na tela = lido, como no app.
 			cmds = append(cmds, m.markRead(m.active))
 		}

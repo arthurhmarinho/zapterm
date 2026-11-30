@@ -3,6 +3,9 @@ package wa
 import (
 	"context"
 	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -130,6 +133,7 @@ func (d *Daemon) statuses(ctx context.Context) ([]ipc.Message, error) {
 	}
 	d.fillSenders(ctx, out)
 	d.fillThumbs(out)
+	d.fillStatus(ctx, out)
 	return out, nil
 }
 
@@ -155,27 +159,180 @@ func (d *Daemon) viewStatus(ctx context.Context, sender string, ids []string) er
 	return d.markStatusSeen(ids)
 }
 
-// postStatus publica um status de texto, com fundo verde.
-func (d *Daemon) postStatus(ctx context.Context, text string) error {
-	text = strings.TrimSpace(text)
-	if text == "" {
-		return errors.New("status vazio")
+// fillStatus completa os status: cores do texto, quem viu os seus e se a
+// pessoa está silenciada.
+func (d *Daemon) fillStatus(ctx context.Context, msgs []ipc.Message) {
+	views, err := d.st.StatusViews()
+	if err != nil {
+		d.log.Warn("quem viu os status", "err", err)
 	}
-	msg := &waE2E.Message{ExtendedTextMessage: &waE2E.ExtendedTextMessage{
-		Text:           proto.String(text),
-		BackgroundArgb: proto.Uint32(0xFF128C7E),
-		TextArgb:       proto.Uint32(0xFFFFFFFF),
-		Font:           waE2E.ExtendedTextMessage_SYSTEM.Enum(),
-	}}
+	muted := map[string]bool{}
+	if list, err := d.st.StatusMuted(); err == nil {
+		for _, j := range list {
+			muted[j] = true
+			// O número pode ter ficado conhecido depois de silenciar o LID.
+			if jid, err := types.ParseJID(j); err == nil {
+				muted[d.normalize(ctx, jid).String()] = true
+			}
+		}
+	}
+	for i := range msgs {
+		m := &msgs[i]
+		if m.FromMe {
+			m.Views = views[m.ID]
+		}
+		m.StatusMuted = !m.FromMe && muted[m.Sender]
+		if m.Kind != "text" || !m.HasRaw {
+			continue
+		}
+		_, raw, err := d.st.Message(m.Chat, m.ID)
+		var pm waE2E.Message
+		if err != nil || proto.Unmarshal(raw, &pm) != nil {
+			continue
+		}
+		m.BgArgb = pm.GetExtendedTextMessage().GetBackgroundArgb()
+		m.TextArgb = pm.GetExtendedTextMessage().GetTextArgb()
+	}
+}
+
+// onStatusMute: silenciou (ou voltou a ver) os status de alguém no celular.
+func (d *Daemon) onStatusMute(ctx context.Context, e *events.UserStatusMute) {
+	muted := e.Action.GetMuted()
+	names := []string{d.normalize(ctx, e.JID).String()}
+	if !muted {
+		// Pode estar gravado pelo outro nome da pessoa (número ou LID).
+		names = append(names, e.JID.ToNonAD().String())
+		if pn, err := types.ParseJID(names[0]); err == nil && pn.Server == types.DefaultUserServer {
+			names = d.avatarJIDs(ctx, pn)
+		}
+	}
+	changed := false
+	for _, n := range names {
+		c, err := d.st.SetStatusMuted(n, muted)
+		if err != nil {
+			d.log.Warn("status silenciado", "err", err)
+		}
+		changed = changed || c
+	}
+	if changed {
+		d.pushStatuses()
+	}
+}
+
+// audience diz quem recebe o que você publicar, pela privacidade de status
+// escolhida no celular (a mesma conta que o whatsmeow faz ao enviar).
+func (d *Daemon) audience(ctx context.Context) (*ipc.Audience, error) {
+	get := d.audienceFn
+	if get == nil {
+		get = d.cli.GetStatusPrivacy
+	}
+	list, err := get(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("consultando quem vê os seus status: %w", err)
+	}
+	if len(list) == 0 {
+		return nil, errors.New("o WhatsApp não disse quem vê os seus status")
+	}
+	p := list[0] // a primeira é a que vale
+	a := &ipc.Audience{Kind: string(p.Type)}
+	if p.Type == types.StatusPrivacyTypeWhitelist {
+		a.Count = len(p.List)
+		return a, nil
+	}
+	out := map[types.JID]bool{}
+	if p.Type == types.StatusPrivacyTypeBlacklist {
+		a.Excluded = len(p.List)
+		for _, j := range p.List {
+			out[j] = true
+		}
+	}
+	contacts, err := d.cli.Store.Contacts.GetAllContacts(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for jid, c := range contacts {
+		if c.FullName != "" && !out[jid] {
+			a.Count++
+		}
+	}
+	return a, nil
+}
+
+// postStatus publica um status: só texto (com fundo verde), ou a foto ou o
+// vídeo MP4 em path, com text de legenda.
+func (d *Daemon) postStatus(ctx context.Context, text, path string) error {
+	text = strings.TrimSpace(text)
+	var msg *waE2E.Message
+	m := ipc.Message{Kind: "text", Text: text}
+	cache := func(string) {}
+	switch mt := fileMime(path); {
+	case path == "" && text == "":
+		return errors.New("status vazio")
+	case path == "":
+		msg = &waE2E.Message{ExtendedTextMessage: &waE2E.ExtendedTextMessage{
+			Text:           proto.String(text),
+			BackgroundArgb: proto.Uint32(0xFF128C7E),
+			TextArgb:       proto.Uint32(0xFFFFFFFF),
+			Font:           waE2E.ExtendedTextMessage_SYSTEM.Enum(),
+		}}
+	case strings.HasPrefix(mt, "image/") && mt != "image/svg+xml":
+		im, full, err := d.prepareImage(ctx, path, text, false)
+		if err != nil {
+			return err
+		}
+		msg = &waE2E.Message{ImageMessage: im}
+		m.Kind, m.Text = "image", tag("imagem", text)
+		cache = func(id string) { cacheSentImage(id, full) }
+	case mt == "video/mp4":
+		st, err := os.Stat(path)
+		if err != nil {
+			return err
+		}
+		if st.Size() > maxFileBytes {
+			return errors.New("arquivo maior que 2 GB")
+		}
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		vm, err := d.prepareVideo(ctx, path, text, data)
+		if err != nil {
+			return err
+		}
+		msg = &waE2E.Message{VideoMessage: vm}
+		m.Kind, m.Text = "video", tag(fmt.Sprintf("vídeo %d:%02d", vm.GetSeconds()/60, vm.GetSeconds()%60), text)
+		cache = func(id string) { cacheSentFile(id, mt, filepath.Base(path), data) }
+	default:
+		return errors.New("o status aceita foto ou vídeo MP4")
+	}
 	resp, err := d.publishStatus(ctx, msg)
 	if err != nil {
 		return err
 	}
 	raw, _ := proto.Marshal(msg)
-	m := ipc.Message{ID: resp.ID, Chat: statusChat, Sender: d.me(), SenderName: "você", FromMe: true,
-		TS: resp.Timestamp.UnixMilli(), Kind: "text", Text: text, Expires: resp.Timestamp.Add(statusTTL).UnixMilli()}
+	m.ID, m.Chat, m.Sender, m.SenderName, m.FromMe = resp.ID, statusChat, d.me(), "você", true
+	m.TS, m.Expires = resp.Timestamp.UnixMilli(), resp.Timestamp.Add(statusTTL).UnixMilli()
+	cache(resp.ID)
 	if _, err = d.st.SaveMessage(m, raw, true, false); err == nil {
 		d.pushStatuses()
 	}
 	return err
+}
+
+// deleteStatus apaga um status seu para todos.
+func (d *Daemon) deleteStatus(ctx context.Context, id string) error {
+	m, _, err := d.st.Message(statusChat, id)
+	switch {
+	case err != nil:
+		return errors.New("status não encontrado")
+	case !m.FromMe:
+		return errors.New("só dá para apagar os seus status")
+	case m.Kind == "revoked":
+		return nil
+	}
+	if _, err := d.publishStatus(ctx, d.cli.BuildRevoke(types.StatusBroadcastJID, types.EmptyJID, id)); err != nil {
+		return err
+	}
+	d.applyUpdate(statusChat, id, "revoked", "", false, true)
+	return nil
 }

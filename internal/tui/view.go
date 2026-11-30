@@ -144,15 +144,20 @@ func (m *model) View() tea.View {
 	}
 	g := m.geom()
 
-	left := m.viewList(g)
+	var left string
+	if m.stories != nil {
+		left = m.viewStatusList(g)
+	} else {
+		left = m.viewList(g)
+	}
 	divider := paint(strings.TrimSuffix(strings.Repeat(fg(cDivider).Render("│")+"\n", g.footerY), "\n"), cBgList, 1)
 	var right string
-	if m.meOpen {
+	if m.stories != nil {
+		right = m.viewStatus(g)
+	} else if m.meOpen {
 		right = m.viewMe(g)
 	} else if m.chans != nil {
 		right = m.viewChannelDir(g)
-	} else if m.stories != nil {
-		right = m.viewStatus(g)
 	} else if m.galleryShown() {
 		right = m.viewGallery(g)
 	} else if m.active == "" {
@@ -180,30 +185,38 @@ func (m *model) View() tea.View {
 		screen = lipgloss.NewCompositor(lipgloss.NewLayer(screen),
 			lipgloss.NewLayer(pop).X(4).Y(y).Z(1)).Render()
 	}
-	if m.qrView != "" {
+	if m.qrView != "" && m.stories == nil {
 		pop := m.qrView
 		screen = lipgloss.NewCompositor(lipgloss.NewLayer(screen),
 			lipgloss.NewLayer(pop).X(max(0, (m.w-lipgloss.Width(pop))/2)).Y(max(0, (m.h-lipgloss.Height(pop))/2)).Z(2)).Render()
 	}
-	if m.msgInfo != nil {
+	if m.msgInfo != nil && m.stories == nil {
 		pop := m.viewMsgInfo()
 		screen = lipgloss.NewCompositor(lipgloss.NewLayer(screen),
 			lipgloss.NewLayer(pop).X(g.listW+6).Y(m.popupY(g, lipgloss.Height(pop))).Z(1)).Render()
 	}
-	if m.form != nil && (m.active == "" || m.meOpen || m.stories != nil || m.chans != nil || m.galleryShown()) {
-		pop := m.viewMeForm(g.chatW - 4)
+	if m.form != nil && m.formFloats() {
+		// Painel estreito: o formulário avança sobre a lista, sem sair da tela.
+		pop := m.viewMeForm(m.floatW())
 		screen = lipgloss.NewCompositor(lipgloss.NewLayer(screen),
-			lipgloss.NewLayer(pop).X(g.listW+3).Y(max(1, g.footerY-lipgloss.Height(pop)-1)).Z(1)).Render()
+			lipgloss.NewLayer(pop).X(max(0, min(g.listW+3, m.w-lipgloss.Width(pop)))).Y(max(1, g.footerY-lipgloss.Height(pop)-1)).Z(1)).Render()
 	}
 	if m.popup != nil {
 		pop := m.viewPopup()
+		x, y := g.listW+6, m.popupY(g, lipgloss.Height(pop))
+		if m.stories != nil {
+			y = max(1, min(4, m.h-lipgloss.Height(pop)-2)) // a conversa por baixo não decide
+		}
+		x = max(0, min(x, m.w-lipgloss.Width(pop))) // tela estreita: não sai da borda
 		screen = lipgloss.NewCompositor(lipgloss.NewLayer(screen),
-			lipgloss.NewLayer(pop).X(g.listW+6).Y(m.popupY(g, lipgloss.Height(pop))).Z(1)).Render()
+			lipgloss.NewLayer(pop).X(x).Y(y).Z(1)).Render()
 	}
 	v.SetContent(screen)
 
 	// Cursor real do terminal no campo em uso.
 	switch {
+	case m.stories != nil:
+		// seção Status: sem cursor
 	case m.searching:
 		if c := m.search.Cursor(); c != nil {
 			c.Position.X += 6 // margem, borda, espaço, lupa, dois espaços
@@ -222,6 +235,14 @@ func (m *model) View() tea.View {
 	return v
 }
 
+// formFloats: sem o rodapé da conversa na tela, o formulário flutua.
+func (m *model) formFloats() bool {
+	return m.active == "" || m.meOpen || m.stories != nil || m.chans != nil || m.galleryShown()
+}
+
+// floatW é a largura do formulário que flutua.
+func (m *model) floatW() int { return max(m.geom0chatW()-4, min(60, m.w-2)) }
+
 func (m *model) title() string {
 	n := m.tabCount(tabUnread)
 	if n == 0 {
@@ -236,21 +257,11 @@ func (m *model) viewList(g geometry) string {
 	w := g.listW
 	var rows []string
 
-	// Título em 2 linhas: sua foto, "zapterm" e seu nome (ou "← Arquivadas")
+	// Título em 2 linhas: sua foto, seu nome e as seções (ou "← Arquivadas")
 	if m.archived {
 		rows = append(rows, paint("  "+sText.Render(icons.back)+"  "+sBold.Render("Arquivadas"), cBgList, w), blank(cBgList, w, 1))
 	} else {
-		name := m.myName
-		if name == "" {
-			name = "conectando…"
-		}
-		// Seu nome em destaque; o nome do app, discreto, embaixo.
-		text := sBold.Render(ansi.Truncate(name, w-10, "…")) + "\n" + sText2.Render("zapterm")
-		av := strings.TrimSuffix(strings.Repeat(strings.Repeat(" ", avatarSmallCols)+"\n", avatarSmallRows), "\n")
-		if m.me != "" {
-			av = m.smallAvatar(m.me, m.myName)
-		}
-		rows = append(rows, paint(lipgloss.JoinHorizontal(lipgloss.Top, "  ", av, "  ", text), cBgList, w))
+		rows = append(rows, m.viewTitle(w))
 	}
 
 	// Busca: caixa com borda arredondada, como a de escrita.
@@ -579,6 +590,8 @@ func (m *model) viewInput(g geometry) string {
 func (m *model) viewFooter() string {
 	var help string
 	switch {
+	case m.stories != nil:
+		help = m.statusFooter()
 	case m.searching && m.pickingContact:
 		help = "mandar contato: digite para filtrar · enter manda · esc cancela"
 	case m.searching && m.forwarding != nil:
@@ -746,7 +759,7 @@ func (m *model) viewHelp() string {
 			{"pgup pgdn", "rolar a conversa"}, {keyFor("search"), "pesquisar conversa"},
 			{"ctrl+f", "procurar nesta conversa (enter/↑ mais antigo, ↓ mais novo)"},
 			{"tipo: data:", "filtros da busca: tipo:pdf, tipo:foto, data:12/10, antes:/depois:, data:hoje"},
-			{keyFor("status"), "status: ver (←/→), responder (r) e publicar um de texto (n)"},
+			{keyFor("status"), "seção Status (ou clique em Status no título): ↑/↓ pessoa, ←/→ status, r responde, n texto, f foto/vídeo, v quem viu, alt+d apaga o seu"},
 			{"alt+g", "central de mídia: fotos, vídeos, docs, links e áudios de todas as conversas"},
 			{"alt+↑ alt+↓", "conversa de cima / de baixo"}, {"alt+n", "próxima conversa com não lidas"},
 			{"alt+1…6", "filtros (Tudo, Não lidas, Grupos, Canais, ★ favoritas, ☰ listas do celular)"}, {keyFor("archived"), "arquivadas"},

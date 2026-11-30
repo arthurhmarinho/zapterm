@@ -85,10 +85,13 @@ teclado, com o visual do WhatsApp Web e as cores do seu tema.
   enquanto digita; colar um link `whatsapp.com/channel/…` + `enter` acha
   aquele canal) e segue; `alt+y` → Novo canal cria um seu. O diretório
   usa uma API interna do WhatsApp e pode parar de funcionar.
-- **Status** (`alt+r`): quem postou nas últimas 24 h, os não vistos
-  primeiro; `enter` vê (←/→ andam), `r` responde no privado citando o
-  status, `n` publica um status de texto. O "visto" respeita
-  `read_receipts` do config.
+- **Status** (`alt+r`, ou clique em "Conversas · Status ●N" no topo): seção
+  própria, com o seu, os recentes, os vistos e os silenciados no celular;
+  `↑/↓` troca de pessoa, `←/→` de status (ou clique nos lados do painel),
+  `r` responde no privado citando o status. `n` publica um texto e `f` uma
+  foto ou vídeo MP4 com legenda; antes de publicar o zapterm mostra quem vai
+  ver e pede confirmação. No seu, `👁 N` conta quem viu (`v` lista) e `alt+d`
+  apaga. O "visto" respeita `read_receipts` do config.
 - **Central de mídia** (`alt+g`): as mesmas abas com tudo de todas as
   conversas, dizendo de onde é cada item; `ctrl+g` abre a conversa nele.
 
@@ -279,7 +282,7 @@ O mouse também funciona (clique, botão direito para o menu da mensagem ou do c
 | `alt+s` | favoritar / desfavoritar a mensagem (sincroniza com o celular); o filtro **★** (`alt+5`) lista as favoritas |
 | `alt+m` | menu do chat: fixar, arquivar, silenciar, marcar como (não) lida, mensagens temporárias, bloquear, sair do grupo, limpar (guarda as favoritas) e apagar conversa (ou botão direito) |
 | `alt+i` | perfil do contato ou grupo (ou clique no cabeçalho) |
-| `alt+r` | status: ver, responder (`r`) e publicar um de texto (`n`) |
+| `alt+r` | seção Status: ver, responder (`r`), publicar texto (`n`) ou foto/vídeo (`f`) |
 | `alt+y` | Eu: sua foto, nome, recado, privacidade, novo grupo/canal e desconectar (ou clique na sua foto no topo) |
 | `@` | marcar alguém num grupo |
 | `ctrl+v` | colar print para enviar |
@@ -325,7 +328,8 @@ reiniciar o daemon (`zapterm restart`).
 - Chamadas de voz e vídeo não são atendidas pelo zapterm (atenda no
   celular); dá para recusar (`ctrl+o` na linha ou "Recusar" na
   notificação) e a conversa mostra se foi atendida, recusada ou perdida.
-- Status (stories) ficam de fora.
+- Curtir ou reagir a um status fica de fora: a reação poderia ir para a sua
+  lista toda de contatos.
 - Mídia, citações e reações das mensagens que vieram no pareamento (o
   histórico inicial) não estão disponíveis; só as que chegam depois.
 - Figurinhas favoritas antigas costumam ter expirado no servidor do

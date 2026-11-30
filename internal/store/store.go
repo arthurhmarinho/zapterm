@@ -136,6 +136,8 @@ var migrations = []string{
 	`CREATE TABLE transcripts (chat TEXT NOT NULL, id TEXT NOT NULL, text TEXT NOT NULL, PRIMARY KEY (chat, id));`,
 	// 19: status não é conversa: tira a linha fantasma (as mensagens ficam).
 	`DELETE FROM chats WHERE jid = 'status@broadcast';`,
+	// 20: pessoas com os status silenciados no celular.
+	`CREATE TABLE status_mutes (jid TEXT PRIMARY KEY);`,
 }
 
 func migrate(db *sql.DB) error {
@@ -1139,6 +1141,58 @@ func (s *Store) MarkStatusSeen(ids []string) (int, error) {
 	}
 	n, _ := res.RowsAffected()
 	return int(n), nil
+}
+
+// SetStatusMuted silencia (ou não) os status de alguém; true se mudou.
+func (s *Store) SetStatusMuted(jid string, muted bool) (bool, error) {
+	q := `DELETE FROM status_mutes WHERE jid = ?`
+	if muted {
+		q = `INSERT OR IGNORE INTO status_mutes (jid) VALUES (?)`
+	}
+	res, err := s.db.Exec(q, jid)
+	if err != nil {
+		return false, err
+	}
+	n, _ := res.RowsAffected()
+	return n > 0, nil
+}
+
+// StatusMuted lista de quem os status estão silenciados.
+func (s *Store) StatusMuted() ([]string, error) {
+	rows, err := s.db.Query(`SELECT jid FROM status_mutes`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var jid string
+		if err := rows.Scan(&jid); err != nil {
+			return nil, err
+		}
+		out = append(out, jid)
+	}
+	return out, rows.Err()
+}
+
+// StatusViews conta quem viu cada um dos seus status.
+func (s *Store) StatusViews() (map[string]int, error) {
+	rows, err := s.db.Query(`SELECT msg_id, count(*) FROM receipts
+		WHERE chat = ? AND (read > 0 OR played > 0) GROUP BY msg_id`, StatusChat)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]int{}
+	for rows.Next() {
+		var id string
+		var n int
+		if err := rows.Scan(&id, &n); err != nil {
+			return nil, err
+		}
+		out[id] = n
+	}
+	return out, rows.Err()
 }
 
 // FavoriteSticker é uma figurinha da biblioteca do celular: o suficiente

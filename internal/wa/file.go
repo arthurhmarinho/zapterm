@@ -63,19 +63,12 @@ func (d *Daemon) sendFile(ctx context.Context, chat, path, caption, replyTo stri
 
 	switch {
 	case mt == "video/mp4":
-		up, err := d.cli.Upload(ctx, data, whatsmeow.MediaVideo)
+		vm, err := d.prepareVideo(ctx, path, caption, data)
 		if err != nil {
-			return nil, fmt.Errorf("upload: %w", err)
+			return nil, err
 		}
-		secs := mediaSeconds(ctx, path)
-		vm := &waE2E.VideoMessage{
-			Mimetype: proto.String(mt), URL: proto.String(up.URL), DirectPath: proto.String(up.DirectPath),
-			MediaKey: up.MediaKey, FileEncSHA256: up.FileEncSHA256, FileSHA256: up.FileSHA256,
-			FileLength: proto.Uint64(up.FileLength), Seconds: proto.Uint32(uint32(secs)), ContextInfo: ci,
-		}
-		if caption != "" {
-			vm.Caption = proto.String(caption)
-		}
+		vm.ContextInfo = ci
+		secs := vm.GetSeconds()
 		msg = &waE2E.Message{VideoMessage: vm}
 		m = ipc.Message{Kind: "video", Text: tag(fmt.Sprintf("vídeo %d:%02d", secs/60, secs%60), caption)}
 		withAssoc(msg, o)
@@ -118,17 +111,21 @@ func (d *Daemon) sendFile(ctx context.Context, chat, path, caption, replyTo stri
 	}
 	m.Quote = quote
 	return d.sendAndStore(ctx, jid, msg, m, func(id string) *ipc.Media {
-		// Cópia no cache: abre sem baixar de novo.
-		base, err := mediaBase(id)
-		if err != nil {
-			return nil
-		}
-		md := &ipc.Media{Mime: mt, Path: base + extFor(mt, name)}
-		if os.WriteFile(md.Path, data, 0o600) != nil {
-			return nil
-		}
-		return md
+		return cacheSentFile(id, mt, name, data)
 	})
+}
+
+// cacheSentFile guarda uma cópia do arquivo enviado: abre sem baixar de novo.
+func cacheSentFile(id, mt, name string, data []byte) *ipc.Media {
+	base, err := mediaBase(id)
+	if err != nil {
+		return nil
+	}
+	md := &ipc.Media{Mime: mt, Path: base + extFor(mt, name)}
+	if os.WriteFile(md.Path, data, 0o600) != nil {
+		return nil
+	}
+	return md
 }
 
 // fileMime: pela extensão; sem extensão conhecida, pelo conteúdo.

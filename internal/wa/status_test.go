@@ -1,18 +1,24 @@
 package wa
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"image"
+	"image/png"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"go.mau.fi/whatsmeow"
 	"go.mau.fi/whatsmeow/proto/waE2E"
+	"go.mau.fi/whatsmeow/proto/waSyncAction"
 	"go.mau.fi/whatsmeow/types"
 	"go.mau.fi/whatsmeow/types/events"
 	"google.golang.org/protobuf/proto"
@@ -259,5 +265,164 @@ func TestVistoEVisualizacoesDoStatus(t *testing.T) {
 	}
 	if list, _ := d.statuses(ctx); len(list) != 2 {
 		t.Fatalf("sobraram: %+v", list)
+	}
+}
+
+func subidaFalsa(context.Context, []byte, whatsmeow.MediaType) (whatsmeow.UploadResponse, error) {
+	return whatsmeow.UploadResponse{URL: "https://x", DirectPath: "/x", MediaKey: make([]byte, 32)}, nil
+}
+
+func TestPublicarStatus(t *testing.T) {
+	d, saiu := daemonQueAnota(t)
+	d.uploadFn = subidaFalsa
+	cli := ouvirEventos(t, d)
+	dir := t.TempDir()
+	foto := filepath.Join(dir, "praia.png")
+	var buf bytes.Buffer
+	_ = png.Encode(&buf, image.NewRGBA(image.Rect(0, 0, 20, 10)))
+	_ = os.WriteFile(foto, buf.Bytes(), 0o600)
+	video := filepath.Join(dir, "v.mp4")
+	_ = os.WriteFile(video, []byte("mp4"), 0o600)
+	doc := filepath.Join(dir, "a.pdf")
+	_ = os.WriteFile(doc, []byte("%PDF"), 0o600)
+
+	n := 0
+	publicar := func(text, path string) (*waE2E.Message, error) {
+		n++
+		id := fmt.Sprint("p", n)
+		d.sendFn = func(_ context.Context, jid types.JID, msg *waE2E.Message) (whatsmeow.SendResponse, error) {
+			*saiu = append(*saiu, envio{jid, msg})
+			return whatsmeow.SendResponse{ID: id, Timestamp: time.Now()}, nil
+		}
+		antes := len(*saiu)
+		_, err := d.handle(1, ipc.Request{Op: ipc.OpPostStatus, Text: text, Path: path})
+		if len(*saiu) == antes {
+			return nil, err
+		}
+		return (*saiu)[antes].msg, err
+	}
+	if msg, err := publicar("  oi  ", ""); err != nil || msg.GetExtendedTextMessage().GetText() != "oi" {
+		t.Fatalf("texto: %+v %v", msg, err)
+	}
+	if msg, err := publicar("sol", foto); err != nil || msg.GetImageMessage().GetCaption() != "sol" {
+		t.Fatalf("foto: %+v %v", msg, err)
+	}
+	if msg, err := publicar("", video); err != nil || msg.GetVideoMessage().GetMimetype() != "video/mp4" {
+		t.Fatalf("vídeo: %+v %v", msg, err)
+	}
+	for _, ruim := range []string{doc, filepath.Join(dir, "nao-existe.png"), filepath.Join(dir, "nao-existe.mp4")} {
+		if msg, err := publicar("x", ruim); err == nil || msg != nil {
+			t.Fatalf("%s: %v", ruim, err)
+		}
+	}
+	if msg, err := publicar("   ", ""); err == nil || msg != nil {
+		t.Fatal("publicou vazio")
+	}
+	for _, e := range *saiu {
+		if e.para != types.StatusBroadcastJID {
+			t.Fatalf("foi para %s", e.para)
+		}
+	}
+	if esperarEvento(cli, ipc.EvStatuses, time.Second) == nil {
+		t.Fatal("publicar não avisou")
+	}
+	list, _ := d.statuses(context.Background())
+	if len(list) != 3 || list[0].BgArgb != 0xFF128C7E || list[0].TextArgb != 0xFFFFFFFF ||
+		list[1].Text != "[imagem] sol" || list[1].Media == nil || list[2].Kind != "video" {
+		t.Fatalf("lista: %+v", list)
+	}
+	if _, err := d.st.Chat(statusChat); err == nil {
+		t.Fatal("publicar criou uma conversa")
+	}
+
+	// Apagar: só o seu, com a revogação indo para a lista.
+	*saiu = nil
+	if _, err := d.handle(1, ipc.Request{Op: ipc.OpDelStatus, Msg: "p1"}); err != nil {
+		t.Fatal(err)
+	}
+	pm := (*saiu)[0].msg.GetProtocolMessage()
+	if (*saiu)[0].para != types.StatusBroadcastJID || pm.GetType() != waE2E.ProtocolMessage_REVOKE || pm.GetKey().GetID() != "p1" {
+		t.Fatalf("revogação: %+v", (*saiu)[0])
+	}
+	if list, _ := d.statuses(context.Background()); len(list) != 2 {
+		t.Fatalf("continua na lista: %+v", list)
+	}
+	d.onMessage(context.Background(), statusDe("dela", "oi", time.Now()), true)
+	*saiu = nil
+	for _, id := range []string{"dela", "nao-existe"} {
+		if _, err := d.handle(1, ipc.Request{Op: ipc.OpDelStatus, Msg: id}); err == nil || len(*saiu) != 0 {
+			t.Fatalf("apagou %s: %v", id, err)
+		}
+	}
+}
+
+func TestQuemVeOStatus(t *testing.T) {
+	d, _ := daemonQueAnota(t)
+	ctx := context.Background()
+	var jids []types.JID
+	for i := range 4 {
+		j := types.NewJID(fmt.Sprint("551190000000", i), types.DefaultUserServer)
+		jids = append(jids, j)
+		nome := "Contato"
+		if i == 3 {
+			nome = "" // só nome de perfil: não está na agenda
+			_, _, _ = d.cli.Store.Contacts.PutPushName(ctx, j, "Perfil")
+			continue
+		}
+		if err := d.cli.Store.Contacts.PutContactName(ctx, j, nome, nome); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, c := range []struct {
+		p    types.StatusPrivacy
+		want ipc.Audience
+	}{
+		{types.StatusPrivacy{Type: types.StatusPrivacyTypeContacts}, ipc.Audience{Kind: "contacts", Count: 3}},
+		{types.StatusPrivacy{Type: types.StatusPrivacyTypeBlacklist, List: jids[:1]}, ipc.Audience{Kind: "blacklist", Count: 2, Excluded: 1}},
+		{types.StatusPrivacy{Type: types.StatusPrivacyTypeWhitelist, List: jids[:2]}, ipc.Audience{Kind: "whitelist", Count: 2}},
+	} {
+		d.audienceFn = func(context.Context) ([]types.StatusPrivacy, error) { return []types.StatusPrivacy{c.p}, nil }
+		got, err := d.audience(ctx)
+		if err != nil || *got != c.want {
+			t.Errorf("%s: %+v %v", c.p.Type, got, err)
+		}
+	}
+	// Sem resposta, erro: a TUI não chega a oferecer publicar.
+	d.audienceFn = func(context.Context) ([]types.StatusPrivacy, error) { return nil, nil }
+	if _, err := d.audience(ctx); err == nil {
+		t.Fatal("audiência desconhecida virou resposta")
+	}
+}
+
+func TestStatusSilenciadoPersiste(t *testing.T) {
+	d, _ := daemonQueAnota(t)
+	cli := ouvirEventos(t, d)
+	ctx := context.Background()
+	ana, _ := types.ParseJID(anaJID)
+	lid := types.NewJID("100000000000001", types.HiddenUserServer)
+	d.onMessage(ctx, statusDe("s1", "oi", time.Now()), true)
+	esperarEvento(cli, ipc.EvStatuses, time.Second)
+	mudo := func(on bool) {
+		d.onEvent(&events.UserStatusMute{JID: lid, Action: &waSyncAction.UserStatusMuteAction{Muted: proto.Bool(on)}})
+	}
+	silenciado := func() bool { l, _ := d.statuses(ctx); return len(l) == 1 && l[0].StatusMuted }
+	// O silenciar chega pelo LID antes de o número dele ser conhecido.
+	mudo(true)
+	if esperarEvento(cli, ipc.EvStatuses, time.Second) == nil {
+		t.Fatal("silenciar não avisou")
+	}
+	if silenciado() {
+		t.Fatal("sem o mapa não dá para saber")
+	}
+	if err := d.cli.Store.LIDs.PutLIDMapping(ctx, lid, ana); err != nil {
+		t.Fatal(err)
+	}
+	if !silenciado() {
+		t.Fatal("silenciado pelo LID não valeu para o número")
+	}
+	mudo(true)
+	mudo(false)
+	if silenciado() {
+		t.Fatal("voltar a ver não valeu")
 	}
 }

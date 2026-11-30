@@ -78,7 +78,7 @@
 # search = "ctrl+p"     # pesquisar
 # help = "f1"           # ajuda
 # archived = "alt+a"    # arquivadas
-# status = "alt+r"      # status: ver, responder e publicar
+# status = "alt+r"      # seção Status: ver, responder e publicar
 # me = "alt+y"          # Eu: foto, nome, recado, privacidade, novo grupo/canal e desconectar
 
 [transcription]

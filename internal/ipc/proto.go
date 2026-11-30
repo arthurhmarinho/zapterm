@@ -69,7 +69,9 @@ const (
 	OpNewChannel  = "new_channel"  // cria o canal Text com a descrição Options[0]; devolve o JID
 	OpStatuses    = "statuses"     // status das últimas 24 h ([]Message, do mais antigo ao mais novo)
 	OpViewStatus  = "view_status"  // marca como vistos os status Options de Chat (quem postou)
-	OpPostStatus  = "post_status"  // publica o status de texto Text
+	OpPostStatus  = "post_status"  // publica o status de texto Text, ou a foto/vídeo MP4 em Path com a legenda Text
+	OpAudience    = "audience"     // quem vai ver o que você publicar no status (Audience)
+	OpDelStatus   = "del_status"   // apaga para todos o seu status Msg
 	OpEventRSVP   = "event_rsvp"   // responde ao evento Msg do Chat: Text going, maybe ou not_going
 	OpSubGroups   = "sub_groups"   // grupos da comunidade do grupo Chat ([]SubGroup)
 	OpLists       = "lists"        // listas do celular ([]List)
@@ -93,6 +95,14 @@ const (
 	EvStatuses = "statuses" // os status mudaram: recarregue (OpStatuses)
 	EvCleared  = "cleared"  // conversa limpa (Data: o JID): recarregue as mensagens
 )
+
+// Audience é quem vai ver um status seu, como escolhido no celular. Kind:
+// contacts (todos), blacklist (todos menos Excluded) ou whitelist (só Count).
+type Audience struct {
+	Kind     string `json:"kind"`
+	Count    int    `json:"count"` // quantas pessoas recebem
+	Excluded int    `json:"excluded,omitempty"`
+}
 
 // Hello é a resposta de OpHello.
 type Hello struct {
@@ -271,6 +281,12 @@ type Message struct {
 	Forwarded bool `json:"forwarded,omitempty"`
 	// Transcript: transcrição local do áudio (whisper.cpp), se já feita.
 	Transcript string `json:"transcript,omitempty"`
+	// Status (stories): as cores do de texto (ARGB; 0 = sem), quantas
+	// pessoas viram o seu e se os de quem postou estão silenciados.
+	BgArgb      uint32 `json:"bg_argb,omitempty"`
+	TextArgb    uint32 `json:"text_argb,omitempty"`
+	Views       int    `json:"views,omitempty"`
+	StatusMuted bool   `json:"status_muted,omitempty"`
 	// Card: contato, localização, evento, enquete ou prévia de link,
 	// montado a partir do protobuf original.
 	Card *Card `json:"card,omitempty"`

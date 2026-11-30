@@ -1648,11 +1648,11 @@ func TestStatus(t *testing.T) {
 	m.Update(tea.WindowSizeMsg{Width: 140, Height: 40})
 	m.Update(m.loadChats()())
 	runCmd(m, m.onKey(tea.KeyPressMsg{Code: 'r', Mod: tea.ModAlt}))
-	if m.stories == nil || len(m.stories.groups) != 2 || m.stories.groups[0].name != "Marina Alves" {
+	if m.stories == nil || len(m.stories.groups) != 5 || m.stories.groups[1].name != "Marina Alves" || m.stories.sel != 1 {
 		t.Fatalf("status: %+v", m.stories)
 	}
 	screen := ansi.Strip(m.View().Content)
-	for _, want := range []string{"Status", "Marina Alves", "2 novo(s)", "Vistos", "Diego Rocha"} {
+	for _, want := range []string{"Status", "Marina Alves", "2 novos", "Meu status", "Recentes", "Vistos", "Diego Rocha", "Silenciados", "Status ●2"} {
 		if !strings.Contains(screen, want) {
 			t.Errorf("faltou %q", want)
 		}
@@ -1663,8 +1663,8 @@ func TestStatus(t *testing.T) {
 		t.Error("não mostrou o status de texto")
 	}
 	runCmd(m, m.keyStatus("right"))
-	if m.stories.idx != 1 || m.stories.groups[0].unseen != 0 {
-		t.Fatalf("depois de ver os dois: idx %d, não vistos %d", m.stories.idx, m.stories.groups[0].unseen)
+	if m.stories.idx != 1 || m.stories.groups[1].unseen != 0 {
+		t.Fatalf("depois de ver os dois: idx %d, não vistos %d", m.stories.idx, m.stories.groups[1].unseen)
 	}
 	// r responde no privado, citando o status.
 	runCmd(m, m.keyStatus("r"))
@@ -1686,6 +1686,14 @@ func TestStatus(t *testing.T) {
 	runCmd(m, m.keyStatus("n"))
 	m.form.fields[0].in.SetValue("no terminal")
 	runCmd(m, m.keyForm(tea.KeyPressMsg{Code: tea.KeyEnter}))
+	// Antes de publicar, mostra quem vai ver; o padrão é cancelar.
+	if m.popup == nil || m.popup.sel != 1 || !strings.Contains(m.popup.title, "todos os seus contatos (4 pessoas)") {
+		t.Fatalf("confirmação: %+v", m.popup)
+	}
+	if got := demo.LastSent(srv); got.Op == ipc.OpPostStatus {
+		t.Fatal("publicou sem confirmar")
+	}
+	runCmd(m, m.keyPopup("1"))
 	if got := demo.LastSent(srv); got.Op != ipc.OpPostStatus || got.Text != "no terminal" {
 		t.Fatalf("publicar: %+v", got)
 	}
