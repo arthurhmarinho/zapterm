@@ -287,12 +287,13 @@ func TestPublicarStatus(t *testing.T) {
 	_ = os.WriteFile(doc, []byte("%PDF"), 0o600)
 
 	n := 0
+	base := time.Now()
 	publicar := func(text, path string) (*waE2E.Message, error) {
 		n++
 		id := fmt.Sprint("p", n)
 		d.sendFn = func(_ context.Context, jid types.JID, msg *waE2E.Message) (whatsmeow.SendResponse, error) {
 			*saiu = append(*saiu, envio{jid, msg})
-			return whatsmeow.SendResponse{ID: id, Timestamp: time.Now()}, nil
+			return whatsmeow.SendResponse{ID: id, Timestamp: base.Add(time.Duration(n) * time.Second)}, nil
 		}
 		antes := len(*saiu)
 		_, err := d.handle(1, ipc.Request{Op: ipc.OpPostStatus, Text: text, Path: path})

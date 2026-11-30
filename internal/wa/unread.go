@@ -18,6 +18,8 @@ import (
 
 const noctaliaWidget = "arthurhmarinho/zapterm:unread"
 
+var noctaliaBin = "noctalia" // os testes trocam: a barra é de verdade
+
 func (d *Daemon) unreadSummary(ctx context.Context) ipc.Unread {
 	u := ipc.Unread{Top: []ipc.UnreadChat{}}
 	chats, err := d.st.Chats()
@@ -73,7 +75,7 @@ func (d *Daemon) pushUnread(force bool) {
 }
 
 func (d *Daemon) pushUnreadValue(u ipc.Unread, force bool) {
-	if _, err := exec.LookPath("noctalia"); err != nil {
+	if _, err := exec.LookPath(noctaliaBin); err != nil {
 		return
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -87,7 +89,7 @@ func (d *Daemon) pushUnreadValue(u ipc.Unread, force bool) {
 		return
 	}
 	// Sem o plugin instalado o comando só falha; não é erro do zapterm.
-	_ = exec.CommandContext(ctx, "noctalia", "msg", "plugin", noctaliaWidget, "all", "set", string(b)).Run()
+	_ = exec.CommandContext(ctx, noctaliaBin, "msg", "plugin", noctaliaWidget, "all", "set", string(b)).Run()
 }
 
 // showUI: o clique no widget. Com TUI aberta, ela vem para frente; sem
