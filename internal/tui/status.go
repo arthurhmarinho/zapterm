@@ -34,6 +34,19 @@ type stories struct {
 
 type statusesMsg []ipc.Message
 
+// statusChat é a lista dos status: nunca é conversa, e mandar algo para ela
+// publicaria para todos os contatos.
+const statusChat = "status@broadcast"
+
+// key identifica a pessoa na seleção; a sua é sempre a mesma, com ou sem
+// status publicado.
+func (g statusGroup) key() string {
+	if g.mine {
+		return "eu"
+	}
+	return g.sender
+}
+
 func (m *model) openStatus() tea.Cmd {
 	if m.searching {
 		m.stopSearch(false)
@@ -95,19 +108,35 @@ func groupStatuses(msgs []ipc.Message) []statusGroup {
 	return gs
 }
 
+// onStatuses troca a lista mantendo a pessoa e o status abertos, pelo ID: a
+// ordem muda quando algo chega ou é visto. Se o aberto foi apagado, fica o
+// vizinho; se a pessoa ficou sem nenhum, volta à lista.
 func (m *model) onStatuses(msgs []ipc.Message) {
 	s := m.stories
 	if s == nil {
 		return
 	}
 	s.loading = false
-	sel := ""
+	key, id, oldIdx := "", "", s.idx
 	if s.sel < len(s.groups) {
-		sel = s.groups[s.sel].sender
+		g := s.groups[s.sel]
+		key = g.key()
+		if s.idx < len(g.items) {
+			id = g.items[s.idx].ID
+		}
 	}
 	s.groups = groupStatuses(msgs)
-	s.sel = max(0, slices.IndexFunc(s.groups, func(g statusGroup) bool { return g.sender == sel }))
-	if s.open && (s.sel >= len(s.groups) || s.idx >= len(s.groups[s.sel].items)) {
+	i := slices.IndexFunc(s.groups, func(g statusGroup) bool { return g.key() == key })
+	if i < 0 {
+		s.sel, s.idx, s.open = max(0, min(s.sel, len(s.groups)-1)), 0, false
+		return
+	}
+	s.sel = i
+	items := s.groups[i].items
+	if s.idx = slices.IndexFunc(items, func(x ipc.Message) bool { return x.ID == id }); s.idx < 0 {
+		s.idx = max(0, min(oldIdx, len(items)-1))
+	}
+	if len(items) == 0 {
 		s.open = false
 	}
 }
@@ -326,4 +355,21 @@ func (m *model) viewStatusItem(gm geometry) string {
 	out := append(head, strings.Split(box, "\n")...)
 	out = append(out, "", "  "+sText2.Render(hint))
 	return fitHeight(strings.Join(out, "\n"), cDefault, w, h)
+}
+
+// clickStatus: o clique é da tela de status; nada chega à conversa por baixo.
+func (m *model) clickStatus(_ geometry, _, y int) tea.Cmd {
+	if y <= 1 {
+		return m.keyStatus("esc")
+	}
+	return nil
+}
+
+// wheelStatus: a roda anda pelas pessoas, ou pelos status da aberta.
+func (m *model) wheelStatus(d int) tea.Cmd {
+	s := m.stories
+	if !s.open {
+		s.sel = max(0, min(s.sel+d, len(s.groups)-1))
+	}
+	return nil
 }

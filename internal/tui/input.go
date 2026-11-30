@@ -568,6 +568,12 @@ func (m *model) onClick(c tea.MouseClickMsg) tea.Cmd {
 	if m.meOpen {
 		return m.clickMe(y)
 	}
+	if m.chans != nil {
+		return m.clickChannelDir(y)
+	}
+	if m.stories != nil {
+		return m.clickStatus(g, x, y)
+	}
 	if m.galleryShown() && m.gallery.all() {
 		if y <= 1 {
 			m.gallery = nil // seta de voltar da central de mídia
@@ -756,12 +762,30 @@ func (m *model) onWheel(w tea.MouseWheelMsg) tea.Cmd {
 		m.offset = max(0, min(m.offset+step, len(m.list)-m.listRows()))
 		return nil
 	}
+	// Uma tela por cima da conversa fica com a roda: rolar a conversa
+	// escondida carregaria mensagens antigas sem ninguém ver.
+	switch {
+	case m.chans != nil:
+		m.chans.move(sign(d))
+		return nil
+	case m.stories != nil:
+		return m.wheelStatus(sign(d))
+	case m.meOpen, m.galleryShown(), m.profileOpen:
+		return nil
+	}
 	if d < 0 {
 		m.vp.ScrollUp(-d)
 	} else {
 		m.vp.ScrollDown(d)
 	}
 	return tea.Batch(m.maybeLoadOlder(), m.maybeLoadNewer())
+}
+
+func sign(n int) int {
+	if n < 0 {
+		return -1
+	}
+	return 1
 }
 
 // ---------- ações na mensagem selecionada ----------

@@ -68,6 +68,34 @@ func (c *chanDir) filter() {
 	c.sel = max(0, min(c.sel, len(c.shown)-1))
 }
 
+func (c *chanDir) move(d int) { c.sel = max(0, min(c.sel+d, len(c.shown)-1)) }
+
+// window: a primeira linha de item, o primeiro canal visível e quantos cabem.
+func (c *chanDir) window(h int) (top, first, room int) {
+	top = 4
+	room = max(1, (h-top-1)/3)
+	return top, max(0, min(c.sel-room/2, len(c.shown)-room)), room
+}
+
+// clickChannelDir: a seta volta; um canal é escolhido, e o escolhido abre.
+func (m *model) clickChannelDir(y int) tea.Cmd {
+	c := m.chans
+	if y <= 1 {
+		m.chans = nil
+		return nil
+	}
+	top, first, room := c.window(m.geom().footerY)
+	i := first + (y-top)/3
+	if y < top || i >= len(c.shown) || i >= first+room {
+		return nil
+	}
+	if i == c.sel {
+		return m.keyChannelDir(tea.KeyPressMsg{Code: tea.KeyEnter})
+	}
+	c.sel = i
+	return nil
+}
+
 func (m *model) keyChannelDir(k tea.KeyPressMsg) tea.Cmd {
 	c := m.chans
 	switch k.String() {
@@ -75,10 +103,10 @@ func (m *model) keyChannelDir(k tea.KeyPressMsg) tea.Cmd {
 		m.chans = nil
 		return nil
 	case "up":
-		c.sel = max(0, c.sel-1)
+		c.move(-1)
 		return nil
 	case "down":
-		c.sel = min(max(0, len(c.shown)-1), c.sel+1)
+		c.move(1)
 		return nil
 	case "enter":
 		if q := strings.TrimSpace(c.in.Value()); strings.Contains(q, "whatsapp.com/channel/") {
@@ -157,8 +185,7 @@ func (m *model) viewChannelDir(gm geometry) string {
 		lines = append(lines, lipgloss.PlaceHorizontal(w, lipgloss.Center, sText2.Render(msg)))
 		return fitHeight(strings.Join(lines, "\n"), cDefault, w, h)
 	}
-	room := max(1, (h-len(lines)-1)/3)
-	first := max(0, min(c.sel-room/2, len(c.shown)-room))
+	_, first, room := c.window(h)
 	for i := first; i < len(c.shown) && i < first+room; i++ {
 		ch := c.shown[i]
 		mark, st := "  ", sText

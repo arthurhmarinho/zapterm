@@ -402,13 +402,18 @@ func reconnect() tea.Cmd {
 func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	_, cmd := m.update(msg)
 	m.prepareAvatars()
-	if (m.profileOpen || m.galleryShown() || m.meOpen) && m.w > 0 {
-		// Dispara as transmissões das fotos neste Update.
-		if m.meOpen {
+	if m.w > 0 {
+		// Desenha o painel agora, para as transmissões das fotos dele saírem
+		// neste Update (a ordem é a do View).
+		switch {
+		case m.meOpen:
 			m.viewMe(m.geom())
-		} else if m.gallery != nil {
+		case m.chans != nil:
+		case m.stories != nil:
+			m.viewStatus(m.geom())
+		case m.gallery != nil:
 			m.viewGallery(m.geom())
-		} else {
+		case m.profileOpen:
 			m.viewProfile(m.geom())
 		}
 	}
@@ -512,6 +517,7 @@ func (m *model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case chatsMsg:
 		m.chats, m.lists = msg.chats, msg.lists
+		m.chats = slices.DeleteFunc(m.chats, func(c ipc.Chat) bool { return c.JID == statusChat })
 		if m.tab == tabLists && m.listByID(m.listID) == nil {
 			m.tab, m.listID = tabAll, "" // a lista sumiu no celular
 		}
@@ -792,12 +798,20 @@ func (m *model) onEvent(f ipc.Frame) tea.Cmd {
 		if json.Unmarshal(f.Data, &st) == nil {
 			return m.onStatus(st)
 		}
+	case ipc.EvStatuses:
+		if m.stories != nil {
+			return m.loadStatuses()
+		}
 	case ipc.EvReload:
-		return tea.Batch(m.loadChats(), m.reloadGallery(), m.afterRefetch())
+		cmds := []tea.Cmd{m.loadChats(), m.reloadGallery(), m.afterRefetch()}
+		if m.stories != nil {
+			cmds = append(cmds, m.loadStatuses())
+		}
+		return tea.Batch(cmds...)
 	case ipc.EvChat:
 		var c ipc.Chat
-		if json.Unmarshal(f.Data, &c) != nil {
-			return nil
+		if json.Unmarshal(f.Data, &c) != nil || c.JID == statusChat {
+			return nil // status não é conversa (um daemon antigo ainda manda)
 		}
 		if i := m.chatIndex(c.JID); i >= 0 {
 			m.chats[i] = c
@@ -819,7 +833,7 @@ func (m *model) onEvent(f ipc.Frame) tea.Cmd {
 		}
 	case ipc.EvOpen:
 		var o ipc.Open
-		if json.Unmarshal(f.Data, &o) == nil {
+		if json.Unmarshal(f.Data, &o) == nil && o.Chat != statusChat {
 			m.openRequested(o.Chat)
 			return m.flushPendingOpen()
 		}
@@ -918,6 +932,9 @@ var phoneRe = regexp.MustCompile(`^\+?[\d\s().-]{10,}$`)
 type checkedMsg struct{ chat *ipc.Chat }
 
 func (m *model) open(c ipc.Chat) tea.Cmd {
+	if c.JID == statusChat {
+		return nil // nunca é conversa
+	}
 	if strings.HasPrefix(c.JID, hitMarker) {
 		return m.openHit(c)
 	}
