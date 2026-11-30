@@ -9,7 +9,12 @@ import (
 
 // DataDir devolve ~/.local/share/zapterm (respeitando XDG_DATA_HOME) e cria
 // a pasta com permissão 0700: ela guarda a sessão do WhatsApp e as mensagens.
+//
+// ZAPTERM_DATA_DIR troca a pasta toda (o modo demonstração usa uma temporária).
 func DataDir() (string, error) {
+	if dir := os.Getenv("ZAPTERM_DATA_DIR"); dir != "" {
+		return dir, os.MkdirAll(dir, 0o700)
+	}
 	base := os.Getenv("XDG_DATA_HOME")
 	if base == "" {
 		home, err := os.UserHomeDir()
@@ -48,7 +53,12 @@ func inData(name string) (string, error) {
 
 // CacheDir devolve ~/.cache/zapterm (respeitando XDG_CACHE_HOME). Tudo
 // aqui pode ser apagado: é baixado de novo quando preciso.
+//
+// ZAPTERM_CACHE_DIR troca a pasta toda (o modo demonstração usa uma temporária).
 func CacheDir() (string, error) {
+	if dir := os.Getenv("ZAPTERM_CACHE_DIR"); dir != "" {
+		return dir, os.MkdirAll(dir, 0o700)
+	}
 	base := os.Getenv("XDG_CACHE_HOME")
 	if base == "" {
 		home, err := os.UserHomeDir()
@@ -87,4 +97,25 @@ func Socket() string {
 		return filepath.Join(dir, "zapterm.sock")
 	}
 	return filepath.Join(os.TempDir(), fmt.Sprintf("zapterm-%d.sock", os.Getuid()))
+}
+
+// WriteAtomic grava o arquivo inteiro de uma vez (temporário na mesma pasta e
+// rename): quem lê vê o conteúdo antigo ou o novo, nunca a metade.
+func WriteAtomic(path string, data []byte) error {
+	f, err := os.CreateTemp(filepath.Dir(path), filepath.Base(path)+".*.tmp") // 0600
+	if err != nil {
+		return err
+	}
+	tmp := f.Name()
+	_, err = f.Write(data)
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err == nil {
+		err = os.Rename(tmp, path)
+	}
+	if err != nil {
+		os.Remove(tmp)
+	}
+	return err
 }
