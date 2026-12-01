@@ -128,7 +128,30 @@ func daemonComFotos(t *testing.T) (*Daemon, *fotosFalsas, *ipc.Client) {
 	src := &fotosFalsas{}
 	d.avatars = newAvatars(src)
 	d.avatars.limiter.Reset(time.Millisecond)
-	return d, src, ouvirEventos(t, d)
+	cli := ouvirEventos(t, d)
+	t.Cleanup(func() { esperarFotos(d) }) // por último: roda antes de apagar a pasta
+	return d, src, cli
+}
+
+// esperarFotos espera as buscas em segundo plano, que gravam no cache do teste.
+func esperarFotos(d *Daemon) {
+	prazo := time.After(5 * time.Second)
+	for {
+		var f *avatarFetch
+		d.avatars.mu.Lock()
+		for _, f = range d.avatars.inflight {
+			break
+		}
+		d.avatars.mu.Unlock()
+		if f == nil {
+			return
+		}
+		select {
+		case <-f.done:
+		case <-prazo:
+			return
+		}
+	}
 }
 
 func jidsDe(t *testing.T, f *ipc.Frame) []string {
