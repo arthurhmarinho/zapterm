@@ -26,6 +26,8 @@ type geometry struct {
 	fieldW              int // largura do texto na caixa de escrita
 	stickerBtnX         int // botões dentro da caixa de escrita
 	clipBtnX            int
+	micBtnX             int
+	btnsW               int // largura dos botões, com os espaços antes de cada um
 	footerY             int
 }
 
@@ -50,10 +52,14 @@ func (m *model) geom() geometry {
 
 	g.inputH = m.input.Height() + 2
 	g.inputY = g.footerY - g.inputH
-	// Caixa: borda+espaço, "❯ ", texto, "  󰞅  󰏢", espaço+borda.
-	g.fieldW = max(10, g.chatW-12)
+	// Caixa: borda+espaço, "❯ ", texto, botões (figurinha, clipe e microfone;
+	// os ícones em texto são mais largos), espaço+borda.
+	stickW, clipW := ansi.StringWidth(icons.sticker), ansi.StringWidth(icons.attach)
+	g.btnsW = 2 + stickW + 2 + clipW + 2 + ansi.StringWidth(icons.mic)
+	g.fieldW = max(10, g.chatW-6-g.btnsW)
 	g.stickerBtnX = g.chatX + 2 + 2 + g.fieldW + 2
-	g.clipBtnX = g.stickerBtnX + 3
+	g.clipBtnX = g.stickerBtnX + stickW + 2
+	g.micBtnX = g.clipBtnX + clipW + 2
 	g.extraH = m.extraHeight()
 	g.extraY = g.inputY - g.extraH
 	g.headerH = headerH
@@ -593,10 +599,10 @@ func (m *model) viewInput(g geometry) string {
 		// Grupo só de admins: a caixa explica em vez de aceitar texto.
 		lines := make([]string, max(1, m.input.Height()))
 		for i := range lines {
-			lines[i] = strings.Repeat(" ", fieldW+8)
+			lines[i] = strings.Repeat(" ", fieldW+2+g.btnsW)
 		}
-		t := ansi.Truncate(upperFirst(reason), fieldW+8, "…")
-		lines[0] = sText2.Italic(true).Render(t) + strings.Repeat(" ", max(0, fieldW+8-ansi.StringWidth(t)))
+		t := ansi.Truncate(upperFirst(reason), fieldW+2+g.btnsW, "…")
+		lines[0] = sText2.Italic(true).Render(t) + strings.Repeat(" ", max(0, fieldW+2+g.btnsW-ansi.StringWidth(t)))
 		return lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).BorderForeground(cDivider).Padding(0, 1).
 			Render(strings.Join(lines, "\n"))
 	}
@@ -610,8 +616,8 @@ func (m *model) viewInput(g geometry) string {
 			}
 		}
 		l = ansi.Truncate(l, fieldW, "")
-		// Figurinha e clipe à direita, na última linha (clicáveis).
-		buttons := "      "
+		// Figurinha, clipe e microfone à direita, na última linha (clicáveis).
+		buttons := strings.Repeat(" ", g.btnsW)
 		if i == len(lines)-1 {
 			st, cl := sText2, sText2
 			if m.picking {
@@ -620,7 +626,12 @@ func (m *model) viewInput(g geometry) string {
 			if m.attach != nil && !m.attach.image {
 				cl = sGreen
 			}
-			buttons = "  " + st.Render(icons.sticker) + "  " + cl.Render(icons.attach)
+			buttons = "  " + st.Render(icons.sticker) + "  " + cl.Render(icons.attach) + "  "
+			if m.rec != nil || m.recReview != nil {
+				buttons += sGreen.Render(icons.send) // gravado: clicar envia
+			} else {
+				buttons += sText2.Render(icons.mic)
+			}
 		}
 		lines[i] = prefix + l + strings.Repeat(" ", max(0, fieldW-ansi.StringWidth(l))) + buttons
 	}
@@ -820,7 +831,7 @@ func (m *model) viewHelp() string {
 		{"Escrever", [][2]string{
 			{"enter", "envia"}, {"shift+enter", "nova linha"}, {keyFor("paste"), "cola print (ou texto)"},
 			{keyFor("attach"), "anexar (ou / no campo): foto, arquivo, figurinha, enquete, evento, contato"}, {keyFor("stickers"), "figurinhas (tab: favoritas/recentes)"},
-			{keyFor("record"), "gravar mensagem de voz (espaço para e ouve antes de enviar)"},
+			{keyFor("record"), "gravar mensagem de voz, ou clique no microfone (espaço para e ouve antes de enviar)"},
 			{"alt+v", "velocidade do áudio (1×, 1,5×, 2×)"}, {"←/→", "áudio tocando, campo vazio: volta/avança 5 s"},
 			{"alt+x", "para o áudio"},
 		}},

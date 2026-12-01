@@ -139,6 +139,7 @@ type model struct {
 	qrView         string          // QR do link de convite aberto
 	oldWanted      *ipc.Message    // mídia antiga pedida ao celular (ctrl+o)
 	pendingDel     *pendingDelete  // apagar para mim esperando os 5 s de desfazer
+	micClickAt     time.Time       // último clique no botão de gravar
 	recReview      *recReview      // gravação parada esperando você ouvir e decidir
 
 	editing    *ipc.Message  // mensagem sua sendo editada (alt+e)

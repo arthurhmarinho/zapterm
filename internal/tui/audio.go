@@ -270,6 +270,35 @@ func (m *model) playState() (id string, elapsed int) {
 
 // ---------- gravar ----------
 
+// micDebounce: cliques no botão de gravar mais próximos que isto são um só
+// (um clique duplo não pode enviar o áudio nem começar outro).
+const micDebounce = time.Second
+
+// clickMic: botão da caixa de escrita. Parado, começa a gravar; gravando ou na
+// revisão, envia.
+func (m *model) clickMic() tea.Cmd {
+	since := time.Since(m.micClickAt)
+	m.micClickAt = time.Now()
+	if since < micDebounce {
+		return nil
+	}
+	switch {
+	case m.popup != nil, m.help, m.msgInfo != nil, m.qrView != "", m.form != nil, m.voting != nil,
+		m.finding != nil, m.reacting, m.mention.open, m.emoji.open, m.slash.open:
+		// O painel aberto fica com as teclas: nem pausar daria.
+		m.setFlash("feche o painel aberto antes de gravar")
+		return nil
+	case m.rec != nil:
+		return m.finishRec(true)
+	case m.recReview != nil:
+		return m.keyReview("enter")
+	case m.attach != nil:
+		m.setFlash("envie ou cancele o anexo antes de gravar")
+		return nil
+	}
+	return m.startRec()
+}
+
 func (m *model) startRec() tea.Cmd {
 	if m.active == "" {
 		m.setFlash("abra um chat antes de gravar")

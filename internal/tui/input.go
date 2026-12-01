@@ -682,9 +682,13 @@ func (m *model) onClick(c tea.MouseClickMsg) tea.Cmd {
 			m.setFlash(reason)
 			return nil
 		}
-		// Botões dentro da caixa: figurinha e clipe.
+		// Botões dentro da caixa: microfone, figurinha e clipe.
 		switch {
-		case abs(x-g.stickerBtnX) <= 1:
+		case abs(x-g.micBtnX) <= 1:
+			if c.Button == tea.MouseLeft && y < g.footerY {
+				return m.clickMic()
+			}
+		case x >= g.stickerBtnX-1 && x < g.clipBtnX-1:
 			return m.openStickers()
 		case abs(x-g.clipBtnX) <= 1:
 			return m.openAttachMenu()

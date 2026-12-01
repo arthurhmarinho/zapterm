@@ -58,7 +58,7 @@ var (
 type iconSet struct {
 	search, mute, pin, archive, back, reply, send, attach, close string
 	photo, audio, video, doc, sticker, pillL, pillR, check       string
-	play, pause, rec                                             string
+	play, pause, rec, mic                                        string
 	contact, location, event, poll, link, forward, eye, phone    string
 }
 
@@ -66,7 +66,7 @@ type iconSet struct {
 var plainIcons = iconSet{search: "/", mute: "(m)", pin: "^", archive: "[A]", back: "<", reply: ">",
 	send: ">", attach: "+", close: "x", photo: "[foto]", audio: "[áudio]", video: "[vídeo]",
 	doc: "[doc]", sticker: "[fig]", pillL: "", pillR: "", check: "v",
-	play: ">", pause: "||", rec: "*",
+	play: ">", pause: "||", rec: "*", mic: "*",
 	contact: "[contato]", location: "[local]", event: "[evento]", poll: "[enquete]", link: "[link]",
 	forward: ">>", eye: "(1x)", phone: "[tel]"}
 
@@ -95,6 +95,7 @@ var icons = func() iconSet {
 		play:     "\U000f040a", // nf-md-play
 		pause:    "\U000f03e4", // nf-md-pause
 		rec:      "\U000f044a", // nf-md-record
+		mic:      "\U000f036c", // nf-md-microphone
 		contact:  "\U000f0004", // nf-md-account
 		location: "\U000f034e", // nf-md-map_marker
 		event:    "\U000f00ed", // nf-md-calendar
