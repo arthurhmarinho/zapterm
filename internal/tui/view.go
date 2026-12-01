@@ -461,10 +461,26 @@ func (m *model) viewHeader(g geometry) string {
 		sub = "visto por último " + lastSeenText(p.lastSeen)
 	}
 	tw := g.chatW - avatarCols - 6
+	button := m.callButton()
+	if button != "" {
+		tw -= ansi.StringWidth(button) + 2
+		sub = ansi.Truncate(sub, max(1, tw), "…")
+	}
 	text := "\n" + sText.Render(ansi.Truncate(oneLine(c.Name), tw, "…")) + "\n" + subSt.Render(sub)
 	row := lipgloss.JoinHorizontal(lipgloss.Top, "  ", m.bigAvatar(c.JID, c.Name), "  ", text)
-	return fitHeight(paint(row, cBgPanel, g.chatW), cBgPanel, g.chatW, headerH)
+	head := fitHeight(paint(row, cBgPanel, g.chatW), cBgPanel, g.chatW, headerH)
+	if button == "" {
+		return head
+	}
+	// O botão fica à direita, na linha do nome.
+	lines := strings.Split(head, "\n")
+	x := g.chatW - ansi.StringWidth(button) - 2
+	lines[callButtonY] = ansi.Truncate(lines[callButtonY], x, "") + paint(button+"  ", cBgPanel, g.chatW-x)
+	return strings.Join(lines, "\n")
 }
+
+// callButtonY é a linha do cabeçalho com o botão de ligar.
+const callButtonY = 1
 
 // viewExtra: citação da resposta ou prévia do print colado, acima da
 // barra de escrita.
@@ -841,7 +857,8 @@ func (m *model) viewHelp() string {
 			{keyFor("record"), "gravar mensagem de voz, ou clique no microfone (espaço para e ouve antes de enviar)"},
 			{"alt+v", "velocidade do áudio (1×, 1,5×, 2×)"}, {"←/→", "áudio tocando, campo vazio: volta/avança 5 s"},
 			{"alt+x", "para o áudio"},
-			{keyFor("call_answer") + " " + keyFor("call_hangup") + " " + keyFor("call_mute"), "chamada: atender, recusar ou desligar, mudo ([calls] no config)"},
+			{keyFor("call_start"), "ligar para a pessoa (ou o botão no cabeçalho; duas vezes confirma) ([calls] no config)"},
+			{keyFor("call_answer") + " " + keyFor("call_hangup") + " " + keyFor("call_mute"), "chamada: atender, recusar ou desligar, mudo"},
 		}},
 		{"Chat", [][2]string{
 			{keyFor("profile"), "perfil do contato ou grupo: foto, recado, participantes, mídia (ou clique no cabeçalho)"},

@@ -22,6 +22,7 @@ func (m *model) onStatus(st ipc.Status) tea.Cmd {
 	was := m.status
 	var cmds []tea.Cmd
 	m.status, m.pair, m.note = st.State, st.Pair, st.Note
+	m.canCall = st.CanCall
 	if st.State == "logged_out" || st.State == "pairing" && was != "pairing" {
 		m.forgetDrafts()
 		m.forgetOutbox()

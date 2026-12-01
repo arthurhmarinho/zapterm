@@ -147,7 +147,10 @@ type model struct {
 	// resposta dele não trazer de volta uma chamada que já acabou.
 	liveCalls   map[string]ipc.Call
 	endedCalls  map[string]bool
-	callTicking bool // há um callTickMsg marcado
+	callTicking bool      // há um callTickMsg marcado
+	canCall     bool      // o daemon liga e atende ([calls] answer)
+	callArmed   string    // conversa para a qual falta confirmar a ligação
+	callArmedAt time.Time // quando o primeiro clique foi dado
 
 	editing    *ipc.Message  // mensagem sua sendo editada (alt+e)
 	chans      *chanDir      // explorar canais

@@ -84,6 +84,56 @@ func (m *model) setCall(c ipc.Call) {
 
 type callTickMsg struct{}
 
+// ---------- ligar ----------
+
+// callConfirm: ligar chama uma pessoa de verdade, então pede um segundo
+// clique (ou atalho) dentro deste prazo.
+const callConfirm = 5 * time.Second
+
+// canCallChat: a conversa aberta é de uma pessoa para quem dá para ligar.
+func (m *model) canCallChat() bool {
+	c := m.activeChat
+	return m.canCall && m.active != "" && c.Kind == "dm" && !c.Blocked &&
+		(m.me == "" || c.JID != m.me) && !m.inCall()
+}
+
+// callButton é o botão no cabeçalho ("" = não há).
+func (m *model) callButton() string {
+	switch {
+	case !m.canCallChat():
+		return ""
+	case m.callIsArmed():
+		return fg(cDanger).Bold(true).Render("📞 confirmar")
+	}
+	return sGreen.Bold(true).Render("📞 ligar")
+}
+
+func (m *model) callIsArmed() bool {
+	return m.callArmed != "" && m.callArmed == m.active && time.Since(m.callArmedAt) < callConfirm
+}
+
+// askCall é o clique no botão: o primeiro pede confirmação, o segundo liga.
+func (m *model) askCall() tea.Cmd {
+	if !m.canCallChat() {
+		return nil
+	}
+	if m.rec != nil || m.recReview != nil {
+		m.setFlash("termine a gravação antes de ligar")
+		return nil
+	}
+	if !m.callIsArmed() {
+		m.callArmed, m.callArmedAt = m.active, time.Now()
+		m.setFlash("ligar para " + oneLine(m.activeChat.Name) + "? clique de novo no botão ou use " + keyFor("call_start"))
+		return nil
+	}
+	m.callArmed, m.flash = "", ""
+	if m.play != nil {
+		m.stopPlay()
+		m.rerenderKeepingPlace()
+	}
+	return m.callOp(ipc.Request{Op: ipc.OpStartCall, Chat: m.active}, "use fone: não há cancelamento de eco")
+}
+
 // barCall é a chamada da barra de baixo: a ligação daqui ou, sem ela, a mais
 // recente das que dá para atender.
 func (m *model) barCall() (ipc.Call, bool) {
@@ -158,6 +208,9 @@ func (m *model) callBar(now time.Time) string {
 		return ""
 	}
 	name := ansi.Truncate(c.Name, 24, "…")
+	if c.Here && c.State == ipc.CallCalling {
+		return sGreen.Bold(true).Render("📞 ligando para "+name+"…") + sText.Render(" · "+keyFor("call_hangup")+" cancela")
+	}
 	if !c.Here {
 		return sGreen.Bold(true).Render("📞 "+name+" está ligando") + sText.Render(
 			" · "+keyFor("call_answer")+" atende · "+keyFor("call_hangup")+" recusa")

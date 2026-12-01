@@ -105,6 +105,7 @@ var Actions = map[string]string{
 	"archived":  "alt+a",
 	"me":        "alt+y",
 	// Só têm efeito com uma chamada que dá para atender ([calls] answer).
+	"call_start":  "alt+t",
 	"call_answer": "alt+l",
 	"call_hangup": "alt+b",
 	"call_mute":   "alt+u",

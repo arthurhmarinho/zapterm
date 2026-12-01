@@ -69,6 +69,8 @@ type Daemon struct {
 	decSecretFn func(context.Context, *events.Message) (*waE2E.Message, error)
 
 	callAudioFn func(onFail func(string)) (callMic, callSpeaker, error) // o áudio falso dos testes
+	// dialCall liga para alguém; nil = ligar desligado.
+	dialCall func(ctx context.Context, target string) (callHandle, string, error)
 
 	flying flights // envios em andamento, pelo ID (once.go)
 
@@ -914,6 +916,8 @@ func (d *Daemon) handle(conn uint64, req ipc.Request) (res any, err error) {
 		return d.ongoingCalls(), nil
 	case ipc.OpAnswerCall:
 		return nil, d.answerCall(conn, req.Chat, req.Msg)
+	case ipc.OpStartCall:
+		return nil, d.startCall(conn, req.Chat)
 	case ipc.OpHangupCall:
 		return nil, d.hangupCall()
 	case ipc.OpMuteCall:

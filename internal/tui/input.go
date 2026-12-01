@@ -6,6 +6,7 @@ import (
 	"unicode"
 
 	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/x/ansi"
 	"github.com/sahilm/fuzzy"
 
 	"github.com/arthurhmarinho/zapterm/internal/ipc"
@@ -289,6 +290,8 @@ func (m *model) onKey(k tea.KeyPressMsg) tea.Cmd {
 		return m.toggleStatus()
 	case "alt+s":
 		return m.toggleStar()
+	case "alt+t":
+		return m.askCall()
 	case "alt+p":
 		return m.jumpPin()
 	case "alt+a":
@@ -661,6 +664,9 @@ func (m *model) onClick(c tea.MouseClickMsg) tea.Cmd {
 		return m.jumpPin() // clique na faixa da fixada
 	}
 	if y < headerH {
+		if b := m.callButton(); b != "" && y == callButtonY && x >= m.w-ansi.StringWidth(b)-3 {
+			return m.askCall()
+		}
 		return m.openProfile() // clique no cabeçalho, como no app
 	}
 	if m.picking && y >= g.extraY && y < g.inputY {

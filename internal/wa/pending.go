@@ -124,6 +124,11 @@ func (d *Daemon) lineOpAllowed(req ipc.Request) error {
 	if m.Kind == ipc.KindSystem || m.Kind == ipc.KindWaiting && req.Op != ipc.OpDeleteMe {
 		return errOwnLine
 	}
+	// A linha de uma chamada feita aqui é "sua", mas não há mensagem no
+	// WhatsApp para apagar para todos, editar ou encaminhar.
+	if ownLine(m) && (req.Op == ipc.OpRevoke || req.Op == ipc.OpEdit || req.Op == ipc.OpForward) {
+		return errOwnLine
+	}
 	if m.Kind == "revoked" {
 		switch req.Op {
 		case ipc.OpRevoke, ipc.OpDeleteMe, ipc.OpStar: // apagar a linha e tirar a estrela

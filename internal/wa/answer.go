@@ -1,6 +1,6 @@
 package wa
 
-// Atender chamadas de voz aqui ([calls] answer, experimental). A sinalização
+// Ligar e atender chamadas de voz aqui ([calls] answer, experimental). A sinalização
 // que mostra e recusa chamadas (calls.go) continua sendo a do whatsmeow; a
 // meowcaller entra só para o áudio, e só com a opção ligada: sem ela, nenhum
 // cliente é criado e o aparelho não participa da chamada.
@@ -11,6 +11,7 @@ package wa
 // (o aviso de fim pode se perder).
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -34,6 +35,8 @@ type callHandle interface {
 	Reject() error
 	Hangup() error
 	OnEnd(func(reason string))
+	OnPeerAccept(func())
+	State() meowcaller.CallPhase
 }
 
 type callMic interface {
@@ -112,7 +115,17 @@ var newCallClient = func(d *Daemon) error {
 	mc := meowcaller.NewClient(d.cli, meowcaller.WithLogger(log), meowcaller.WithOfferGate(
 		func(o meowcaller.Offer) bool { return !broken && d.offerGate(o) }))
 	mc.OnIncomingCall(func(c *meowcaller.Call) { d.attachCall(c.ID(), c) })
-	if err := mc.HookError(); err != nil {
+	err := mc.HookError()
+	if err == nil {
+		d.dialCall = func(ctx context.Context, target string) (callHandle, string, error) {
+			c, err := mc.Call(ctx, target)
+			if err != nil {
+				return nil, "", err
+			}
+			return c, c.ID(), nil
+		}
+	}
+	if err != nil {
 		// Os avisos de oferta ainda chegam a ela: o filtro passa a recusar tudo.
 		broken = true
 		return err
@@ -143,7 +156,10 @@ func (d *Daemon) enableCalls() {
 		d.log.Error("[calls] answer: a biblioteca de chamadas não funciona com este whatsmeow; atendimento desligado", "err", err)
 		return
 	}
-	d.log.Info("atendimento de chamadas de voz ligado")
+	d.mu.Lock()
+	d.status.CanCall = true
+	d.mu.Unlock()
+	d.log.Info("chamadas de voz ligadas")
 }
 
 // offerGate roda antes de a biblioteca responder qualquer coisa à oferta. O
@@ -203,7 +219,11 @@ func (d *Daemon) engineEnded(id string, lc *liveCall, reason string) {
 	callsMu.Unlock()
 	if here {
 		d.log.Info("ligação encerrada", "call", id, "reason", reason)
-		d.finishCall(id, "")
+		state := ""
+		if reason == "rejected" {
+			state = callRejected // só pesa na feita daqui e não atendida
+		}
+		d.finishCall(id, state)
 	}
 }
 
@@ -244,7 +264,7 @@ func (d *Daemon) answerCall(conn uint64, chat, msgID string) error {
 	engine := lc.engine
 	callsMu.Unlock()
 
-	mic, spk, err := d.callAudio(func(note string) { d.callNote(id, s, note) })
+	mic, spk, err := d.callAudio(func(note string) { d.callNote(s, note) })
 	if err != nil {
 		d.giveUp(id, lc, true)
 		return fmt.Errorf("não deu para abrir o áudio: %w", err)
@@ -317,6 +337,9 @@ func (d *Daemon) endCall(id string, lc *liveCall) {
 		return
 	}
 	d.finishCall(id, "")
+	if engine == nil {
+		return // a ligação feita aqui ainda não tinha saído
+	}
 	if err := engine.Hangup(); err != nil {
 		d.log.Warn("avisando que a ligação acabou", "call", id, "err", err)
 	}
@@ -380,20 +403,23 @@ func (d *Daemon) muteCall(on bool) error {
 		return errors.New("a ligação ainda está sendo atendida")
 	}
 	s.muted = mic.ToggleMute()
-	d.broadcastCall(id, lc, ipc.CallAnswered, lc.accepted)
+	state, since := lc.hereState()
+	d.broadcastCall(id, lc, state, since)
 	return nil
 }
 
 // callNote mostra nas TUIs um problema no áudio da ligação. Roda numa
 // goroutine à parte: o aviso pode vir de dentro do próprio áudio.
-func (d *Daemon) callNote(id string, s *callSession, note string) {
+func (d *Daemon) callNote(s *callSession, note string) {
 	go func() {
 		callsMu.Lock()
 		defer callsMu.Unlock()
+		id := inCall()
 		if lc := calls[id]; lc != nil && lc.session == s {
 			d.log.Warn("áudio da ligação", "call", id, "problema", note)
 			s.note = note
-			d.broadcastCall(id, lc, ipc.CallAnswered, lc.accepted)
+			state, since := lc.hereState()
+			d.broadcastCall(id, lc, state, since)
 		}
 	}()
 }

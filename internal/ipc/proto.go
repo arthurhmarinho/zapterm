@@ -70,7 +70,8 @@ const (
 	OpRejectCall  = "reject_call"  // recusa a chamada tocando da linha Msg no Chat
 	OpCalls       = "calls"        // chamadas vivas: tocando ou atendidas ([]Call)
 	OpAnswerCall  = "answer_call"  // atende a chamada tocando da linha Msg no Chat; ela desliga se esta conexão cair
-	OpHangupCall  = "hangup_call"  // desliga a ligação atendida aqui
+	OpHangupCall  = "hangup_call"  // desliga a ligação daqui (ou cancela a que está chamando)
+	OpStartCall   = "start_call"   // liga (voz) para a pessoa de Chat; a ligação desliga se esta conexão cair
 	OpMuteCall    = "mute_call"    // Text "1" liga o mudo da ligação atendida aqui, "0" desliga
 	OpNewGroup    = "new_group"    // cria o grupo Text com os participantes Options (JIDs); devolve o JID
 	OpGroupSet    = "group_set"    // muda Text (name, topic, photo, announce, locked, approval, addmode, approve, reject) do grupo Chat para Options[0]
@@ -125,14 +126,17 @@ type Call struct {
 	Since int64  `json:"since"` // desde quando está nesse estado (unix ms)
 	// CanAnswer: tocando, e dá para atender aqui.
 	CanAnswer bool `json:"can_answer,omitempty"`
-	// Here: atendida neste computador; Muted e Note valem só para ela.
-	Here  bool   `json:"here,omitempty"`
-	Muted bool   `json:"muted,omitempty"`
-	Note  string `json:"note,omitempty"` // problema no áudio, para mostrar
+	// Here: ligação deste computador (atendida ou feita aqui); Muted e Note
+	// valem só para ela. Outgoing: foi feita daqui.
+	Outgoing bool   `json:"outgoing,omitempty"`
+	Here     bool   `json:"here,omitempty"`
+	Muted    bool   `json:"muted,omitempty"`
+	Note     string `json:"note,omitempty"` // problema no áudio, para mostrar
 }
 
 // Estados de Call. CallEnded só aparece em EvCall: OpCalls devolve as vivas.
 const (
+	CallCalling  = "calling" // feita daqui, ainda não atendida
 	CallRinging  = "ringing"
 	CallAnswered = "answered" // em outro aparelho seu
 	CallEnded    = "ended"
@@ -542,6 +546,8 @@ type Status struct {
 	State string `json:"state"` // connecting, pairing, online, offline, logged_out
 	Me    string `json:"me,omitempty"`
 	Name  string `json:"name,omitempty"` // seu nome de perfil
+	// CanCall: dá para ligar e atender daqui ([calls] answer).
+	CanCall bool `json:"can_call,omitempty"`
 	// Note: aviso fixo da conta (número bloqueado por um tempo, versão velha).
 	Note string `json:"note,omitempty"`
 	// Pair: o que a tela de login mostra (só com State "pairing").

@@ -44,13 +44,22 @@ type liveCall struct {
 	declined bool        // recusada em outro aparelho: guardada para correção
 	rejected bool        // recusada aqui: definitivo
 
-	engine  callHandle   // a chamada na meowcaller; nil = não dá para atender aqui
-	session *callSession // atendida (ou sendo atendida) neste computador
+	engine   callHandle   // a chamada na meowcaller; nil = não dá para atender aqui
+	session  *callSession // ligação deste computador (atendida, sendo atendida ou feita)
+	outgoing bool         // feita daqui: quem decide o andamento é a meowcaller
 }
 
 // ringing: a chamada está tocando e ainda dá para recusar.
 func (lc *liveCall) ringing() bool {
-	return lc.accepted.IsZero() && !lc.rejected && !lc.declined && !lc.expired
+	return !lc.outgoing && lc.accepted.IsZero() && !lc.rejected && !lc.declined && !lc.expired
+}
+
+// hereState é o estado de uma ligação deste computador e desde quando.
+func (lc *liveCall) hereState() (string, time.Time) {
+	if lc.accepted.IsZero() {
+		return ipc.CallCalling, lc.offered
+	}
+	return ipc.CallAnswered, lc.accepted
 }
 
 // callRingLimit: depois disso a chamada não está mais tocando, mesmo que o fim
@@ -77,8 +86,13 @@ const (
 	callRinging  = "ringing"
 	callAnswered = "answered"
 	callHere     = "here" // atendida neste computador
-	callRejected = "rejected"
-	callMissed   = "missed"
+	// Feitas deste computador.
+	callOutRinging    = "out_ringing"
+	callOutDone       = "out_done"
+	callOutUnanswered = "out_unanswered"
+	callOutRejected   = "out_rejected"
+	callRejected      = "rejected"
+	callMissed        = "missed"
 )
 
 // callText é o texto da linha da chamada na conversa.
@@ -88,6 +102,18 @@ func callText(video bool, state string, dur time.Duration) string {
 		icon, kind = "📹", "vídeo"
 	}
 	switch state {
+	case callOutRinging:
+		return fmt.Sprintf("%s Chamada de %s feita · chamando", icon, kind)
+	case callOutUnanswered:
+		return fmt.Sprintf("%s Chamada de %s feita · não atendida", icon, kind)
+	case callOutRejected:
+		return fmt.Sprintf("%s Chamada de %s feita · recusada", icon, kind)
+	case callOutDone:
+		t := fmt.Sprintf("%s Chamada de %s feita", icon, kind)
+		if s := int(dur.Round(time.Second).Seconds()); s > 0 {
+			t += fmt.Sprintf(" · %d:%02d", s/60, s%60)
+		}
+		return t
 	case callAnswered, callHere:
 		where := "no celular"
 		if state == callHere {
@@ -191,7 +217,8 @@ func ipcCall(id string, lc *liveCall, state string, since time.Time) ipc.Call {
 	c := ipc.Call{ID: id, Chat: lc.chat, Msg: lc.msgID, Name: lc.name, Video: lc.video,
 		State: state, Since: since.UnixMilli()}
 	c.CanAnswer = state == ipc.CallRinging && lc.engine != nil
-	if s := lc.session; s != nil && state == ipc.CallAnswered {
+	c.Outgoing = lc.outgoing
+	if s := lc.session; s != nil && (state == ipc.CallAnswered || state == ipc.CallCalling) {
 		c.Here, c.Muted, c.Note = true, s.muted, s.note
 	}
 	return c
@@ -217,6 +244,9 @@ func (d *Daemon) ongoingCalls() []ipc.Call {
 	out := []ipc.Call{}
 	for id, lc := range calls {
 		switch {
+		case lc.session != nil:
+			state, since := lc.hereState()
+			out = append(out, ipcCall(id, lc, state, since))
 		case lc.ringing():
 			out = append(out, ipcCall(id, lc, ipc.CallRinging, lc.offered))
 		case !lc.accepted.IsZero() && !lc.rejected:
@@ -234,6 +264,9 @@ func (d *Daemon) ongoingCalls() []ipc.Call {
 // não está mais na lista e nada muda.
 func (d *Daemon) onCallAccept(e *events.CallAccept) {
 	d.log.Info("chamada atendida", "call", e.CallID, "from", e.From)
+	if isOutgoing(e.CallID) {
+		return
+	}
 	callsMu.Lock()
 	lc := calls[e.CallID]
 	if lc != nil && lc.session != nil {
@@ -259,6 +292,9 @@ func (d *Daemon) onCallAccept(e *events.CallAccept) {
 // atendida, a recusa de um aparelho não muda nada.
 func (d *Daemon) onCallReject(e *events.CallReject) {
 	d.log.Info("chamada recusada", "call", e.CallID, "from", e.From)
+	if isOutgoing(e.CallID) {
+		return
+	}
 	callsMu.Lock()
 	lc := calls[e.CallID]
 	if lc == nil || lc.declined || !lc.accepted.IsZero() {
@@ -287,6 +323,9 @@ func forgetCall(id string, lc *liveCall) {
 // que outro fez; sem isso e sem ninguém atender, foi perdida.
 func (d *Daemon) onCallTerminate(e *events.CallTerminate) {
 	d.log.Info("chamada terminou", "call", e.CallID, "from", e.From, "reason", e.Reason)
+	if isOutgoing(e.CallID) {
+		return
+	}
 	state := ""
 	switch e.Reason {
 	case reasonAcceptedElsewhere:
@@ -347,9 +386,27 @@ func (d *Daemon) finishCall(callID, state string) {
 	}
 }
 
+// isOutgoing: chamada feita daqui. O que o WhatsApp avisa sobre ela é tratado
+// pela meowcaller, que chega ao daemon por OnPeerAccept e OnEnd.
+func isOutgoing(id string) bool {
+	callsMu.Lock()
+	defer callsMu.Unlock()
+	lc := calls[id]
+	return lc != nil && lc.outgoing
+}
+
 // callOutcome decide como a chamada acabou: o estado dado, ou recusada,
 // atendida (com a duração até now) ou perdida.
 func callOutcome(lc *liveCall, state string, now time.Time) (string, time.Duration) {
+	if lc.outgoing {
+		switch {
+		case !lc.accepted.IsZero():
+			return callOutDone, now.Sub(lc.accepted)
+		case state == callRejected:
+			return callOutRejected, 0
+		}
+		return callOutUnanswered, 0
+	}
 	// Atendida aqui vale mais que o que outro aparelho disser, menos que outro
 	// atendeu (aí a ligação não ficou aqui).
 	if lc.session != nil && !lc.rejected && state != callAnswered {

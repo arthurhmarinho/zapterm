@@ -46,7 +46,7 @@ func tuiComChamadas(t *testing.T, reply func() (any, error)) (*model, *daemonDeC
 		switch req.Op {
 		case ipc.OpCalls:
 			return reply()
-		case ipc.OpRejectCall, ipc.OpAnswerCall, ipc.OpHangupCall, ipc.OpMuteCall:
+		case ipc.OpRejectCall, ipc.OpAnswerCall, ipc.OpHangupCall, ipc.OpMuteCall, ipc.OpStartCall:
 			d.mu.Lock()
 			d.reqs = append(d.reqs, req)
 			if req.Op == ipc.OpRejectCall {
@@ -367,5 +367,115 @@ func TestNaoAtendeGravando(t *testing.T) {
 	m.rec = nil
 	if len(d.ops()) != 0 || !strings.Contains(m.flash, "gravação") {
 		t.Fatalf("pedidos %v, aviso %q", d.ops(), m.flash)
+	}
+}
+
+// ---------- ligar ----------
+
+func header(m *model) string { return ansi.Strip(m.viewHeader(m.geom())) }
+
+// clickCall clica onde o botão está desenhado.
+func clickCall(t *testing.T, m *model) tea.Cmd {
+	t.Helper()
+	g := m.geom()
+	line := strings.Split(header(m), "\n")[callButtonY]
+	i := strings.Index(line, "📞")
+	if i < 0 {
+		t.Fatalf("sem botão: %q", header(m))
+	}
+	x := g.chatX + ansi.StringWidth(line[:i]) + 2
+	return m.onClick(tea.MouseClickMsg{X: x, Y: callButtonY, Button: tea.MouseLeft})
+}
+
+func TestSemAOpcaoNaoHaBotaoDeLigar(t *testing.T) {
+	m, d := tuiComChamadas(t, semChamadas)
+	before := header(m)
+	if strings.Contains(before, "ligar") {
+		t.Fatalf("cabeçalho: %q", before)
+	}
+	if cmd := press(m, 't'); cmd != nil {
+		cmd()
+	}
+	if len(d.ops()) != 0 {
+		t.Fatalf("pedidos: %v", d.ops())
+	}
+	m.onStatus(ipc.Status{State: "online", CanCall: true})
+	if !strings.Contains(header(m), "📞 ligar") {
+		t.Fatalf("cabeçalho: %q", header(m))
+	}
+	for _, line := range strings.Split(header(m), "\n") {
+		if w := ansi.StringWidth(line); w != m.geom().chatW {
+			t.Errorf("linha com %d colunas, quer %d: %q", w, m.geom().chatW, line)
+		}
+	}
+	for name, chat := range map[string]ipc.Chat{
+		"grupo":     {JID: "1@g.us", Kind: "group"},
+		"canal":     {JID: "1@newsletter", Kind: "channel"},
+		"bloqueado": {JID: callChat, Kind: "dm", Blocked: true},
+	} {
+		m.active, m.activeChat = chat.JID, chat
+		if strings.Contains(header(m), "ligar") || m.askCall() != nil {
+			t.Errorf("%s: tem botão", name)
+		}
+	}
+}
+
+func TestLigarPedeConfirmacao(t *testing.T) {
+	for name, act := range map[string]func(*testing.T, *model) tea.Cmd{
+		"clique": clickCall,
+		"alt+t":  func(_ *testing.T, m *model) tea.Cmd { return press(m, 't') },
+	} {
+		t.Run(name, func(t *testing.T) {
+			m, d := tuiComChamadas(t, semChamadas)
+			m.onStatus(ipc.Status{State: "online", CanCall: true})
+			if cmd := act(t, m); cmd != nil {
+				cmd()
+			}
+			if len(d.ops()) != 0 || !strings.Contains(header(m), "confirmar") || !strings.Contains(m.flash, "ligar para Fulana?") {
+				t.Fatalf("o primeiro já ligou ou não avisou: %v %q %q", d.ops(), header(m), m.flash)
+			}
+			cmd := act(t, m)
+			if cmd == nil {
+				t.Fatal("o segundo não ligou")
+			}
+			cmd()
+			if got := d.ops(); !slices.Equal(got, []string{"start_call"}) || d.reqs[0].Chat != callChat {
+				t.Fatalf("pedidos: %v", got)
+			}
+		})
+	}
+}
+
+func TestConfirmacaoDeLigarVence(t *testing.T) {
+	m, d := tuiComChamadas(t, semChamadas)
+	m.onStatus(ipc.Status{State: "online", CanCall: true})
+	m.askCall()
+	m.callArmedAt = time.Now().Add(-callConfirm - time.Second)
+	if m.askCall() != nil {
+		t.Fatal("ligou com a confirmação vencida")
+	}
+	// Confirmar não vale para outra conversa.
+	other := ipc.Chat{JID: "5511900000002@s.whatsapp.net", Name: "Outra", Kind: "dm"}
+	m.active, m.activeChat = other.JID, other
+	if m.askCall() != nil || len(d.ops()) != 0 {
+		t.Fatalf("ligou para a outra: %v", d.ops())
+	}
+}
+
+func TestBarraEnquantoChama(t *testing.T) {
+	m, d := tuiComChamadas(t, semChamadas)
+	m.onStatus(ipc.Status{State: "online", CanCall: true})
+	c := ongoingHere()
+	c.State, c.Outgoing = ipc.CallCalling, true
+	callEvent(m, c)
+	if got := footer(m); !strings.Contains(got, "ligando para Fulana…") || !strings.Contains(got, "alt+b cancela") {
+		t.Fatalf("barra: %q", got)
+	}
+	if strings.Contains(header(m), "📞 ligar") {
+		t.Fatal("o botão continua durante a ligação")
+	}
+	press(m, 'b')()
+	if got := d.ops(); !slices.Equal(got, []string{"hangup_call"}) {
+		t.Fatalf("pedidos: %v", got)
 	}
 }

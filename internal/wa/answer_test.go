@@ -1,6 +1,7 @@
 package wa
 
 import (
+	"context"
 	"errors"
 	"io"
 	"slices"
@@ -52,9 +53,33 @@ type fakeEngine struct {
 	answerErr error
 	during    func() // roda dentro do Answer
 
-	mu    sync.Mutex
-	sink  meowcaller.AudioSink
-	onEnd func(string)
+	mu       sync.Mutex
+	sink     meowcaller.AudioSink
+	onEnd    func(string)
+	onAccept func()
+	phase    meowcaller.CallPhase
+}
+
+func (e *fakeEngine) OnPeerAccept(fn func()) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.onAccept = fn
+}
+
+func (e *fakeEngine) State() meowcaller.CallPhase {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.phase
+}
+
+// accept: a outra pessoa atende.
+func (e *fakeEngine) accept() {
+	e.mu.Lock()
+	fn := e.onAccept
+	e.mu.Unlock()
+	if fn != nil {
+		fn()
+	}
 }
 
 func (e *fakeEngine) Receive(s meowcaller.AudioSink) {
@@ -536,5 +561,281 @@ func TestProblemaNoAudioApareceNaChamada(t *testing.T) {
 	fail("o microfone parou")
 	if c := a.next(); c.Note != "o microfone parou" || !c.Here {
 		t.Fatalf("evento: %+v", c)
+	}
+}
+
+// ---------- ligar daqui ----------
+
+const lineOut = "📞 Chamada de voz feita"
+
+type dialing struct {
+	*callDaemon
+	engine *fakeEngine
+	audio  *fakeAudio
+	log    *registro
+
+	dialed  []string
+	dialErr error
+	during  func() // roda enquanto a ligação sai
+}
+
+func canDial(t *testing.T) *dialing {
+	t.Helper()
+	d := daemonComChamadas(t)
+	log := &registro{}
+	a := &dialing{callDaemon: d, log: log, engine: &fakeEngine{log: log}, audio: &fakeAudio{log: log}}
+	d.callAudioFn = func(func(string)) (callMic, callSpeaker, error) {
+		return fakeMic{a.audio}, fakeSpeaker{a.audio}, nil
+	}
+	d.dialCall = func(_ context.Context, target string) (callHandle, string, error) {
+		a.dialed = append(a.dialed, target)
+		if a.during != nil {
+			a.during()
+		}
+		if a.dialErr != nil {
+			return nil, "", a.dialErr
+		}
+		return a.engine, testCallID, nil
+	}
+	return a
+}
+
+func (a *dialing) start() error {
+	return a.cli.Call(ipc.Request{Op: ipc.OpStartCall, Chat: callerJID}, nil)
+}
+
+// calling liga e confere os eventos: o provisório sai e entra o definitivo.
+func (a *dialing) calling() {
+	a.t.Helper()
+	if err := a.start(); err != nil {
+		a.t.Fatal(err)
+	}
+	temp := a.next()
+	if temp.State != ipc.CallCalling || !temp.Here || !temp.Outgoing || temp.CanAnswer {
+		a.t.Fatalf("provisória: %+v", temp)
+	}
+	if gone := a.next(); gone.State != ipc.CallEnded || gone.Msg != temp.Msg {
+		a.t.Fatalf("a provisória não saiu: %+v", gone)
+	}
+	a.expect(ipc.CallCalling)
+}
+
+func (a *dialing) peerAccepts() {
+	a.t.Helper()
+	a.engine.accept()
+	if c := a.next(); c.State != ipc.CallAnswered || !c.Here || !c.Outgoing {
+		a.t.Fatalf("atendida: %+v", c)
+	}
+	waitUntil(a.t, "a linha", func() bool { return a.line() == lineOut })
+}
+
+func TestLigar(t *testing.T) {
+	a := canDial(t)
+	a.calling()
+	if !slices.Equal(a.dialed, []string{callerJID}) {
+		t.Fatalf("ligou para %v", a.dialed)
+	}
+	if a.audio.micOpen() || a.log.count("abrir microfone") != 0 {
+		t.Fatal("microfone aberto antes de atenderem")
+	}
+	m, _, err := a.st.Message(callerJID, "call-"+testCallID)
+	if err != nil || !m.FromMe || m.Text != lineOut+" · chamando" {
+		t.Fatalf("linha: %+v %v", m, err)
+	}
+	if got := a.live(); len(got) != 1 || got[0].State != ipc.CallCalling {
+		t.Fatalf(`"calls": %+v`, got)
+	}
+	a.peerAccepts()
+	if !a.audio.micOpen() {
+		t.Fatal("o microfone não abriu quando atenderam")
+	}
+	a.backdateAccept(65 * time.Second)
+	if err := a.cli.Call(ipc.Request{Op: ipc.OpHangupCall}, nil); err != nil {
+		t.Fatal(err)
+	}
+	a.expect(ipc.CallEnded)
+	if a.audio.micOpen() || a.line() != lineOut+" · 1:05" || a.log.count("desligar") != 1 {
+		t.Fatalf("linha %q, %q", a.line(), a.log.all())
+	}
+}
+
+// Quem diz o que aconteceu com a ligação feita aqui é a biblioteca.
+func TestEventosDoWhatsAppNaoMexemNaLigacaoFeita(t *testing.T) {
+	a := canDial(t)
+	a.calling()
+	stepAccept.do(a.callDaemon)
+	stepReject.do(a.callDaemon)
+	stepAcceptedElsewhere.do(a.callDaemon)
+	a.quiet(200 * time.Millisecond)
+	if a.line() != lineOut+" · chamando" || a.states() != "calling;" || a.audio.micOpen() {
+		t.Fatalf("linha %q, vivas %q", a.line(), a.states())
+	}
+}
+
+func TestLigacaoSemResposta(t *testing.T) {
+	for name, c := range map[string]struct {
+		end  func(*dialing)
+		line string
+	}{
+		"recusam":      {func(a *dialing) { a.engine.end("rejected") }, lineOut + " · recusada"},
+		"desistem":     {func(a *dialing) { a.engine.end("timeout") }, lineOut + " · não atendida"},
+		"você desiste": {func(a *dialing) { _ = a.cli.Call(ipc.Request{Op: ipc.OpHangupCall}, nil) }, lineOut + " · não atendida"},
+		"daemon sai":   {func(a *dialing) { a.hangupAll() }, lineOut + " · não atendida"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			a := canDial(t)
+			a.calling()
+			c.end(a)
+			a.expect(ipc.CallEnded)
+			if a.audio.micOpen() || a.log.count("abrir microfone") != 0 || a.line() != c.line || a.states() != "" {
+				t.Fatalf("linha %q, vivas %q, %q", a.line(), a.states(), a.log.all())
+			}
+			a.engine.accept() // atenderem depois do fim não abre o microfone
+			time.Sleep(100 * time.Millisecond)
+			if a.audio.micOpen() || a.line() != c.line {
+				t.Fatalf("reabriu: %q", a.log.all())
+			}
+		})
+	}
+}
+
+func TestNinguemAtende(t *testing.T) {
+	if callNoAnswerLimit != time.Minute {
+		t.Fatalf("limite: %v", callNoAnswerLimit)
+	}
+	old := callNoAnswerLimit
+	callNoAnswerLimit = 300 * time.Millisecond
+	t.Cleanup(func() { callNoAnswerLimit = old })
+	a := canDial(t)
+	a.calling()
+	a.expect(ipc.CallEnded)
+	waitUntil(t, "o cancelamento sair", func() bool { return a.log.count("desligar") == 1 })
+	if a.line() != lineOut+" · não atendida" {
+		t.Fatalf("linha: %q", a.line())
+	}
+}
+
+func TestAtendidaNaoCaiNoLimiteDeResposta(t *testing.T) {
+	old := callNoAnswerLimit
+	callNoAnswerLimit = 400 * time.Millisecond
+	t.Cleanup(func() { callNoAnswerLimit = old })
+	a := canDial(t)
+	a.calling()
+	a.peerAccepts()
+	a.quiet(600 * time.Millisecond)
+	if !a.audio.micOpen() {
+		t.Fatal("cancelou uma ligação atendida")
+	}
+}
+
+func TestCancelarEnquantoSai(t *testing.T) {
+	a := canDial(t)
+	a.during = func() { _ = a.hangupCall() }
+	if err := a.start(); err != nil {
+		t.Fatal(err)
+	}
+	waitUntil(t, "o cancelamento sair", func() bool { return a.log.count("desligar") == 1 })
+	if a.audio.micOpen() || a.states() != "" || a.line() != lineOut+" · não atendida" {
+		t.Fatalf("vivas %q, linha %q, %q", a.states(), a.line(), a.log.all())
+	}
+}
+
+func TestLigacaoQueNaoSai(t *testing.T) {
+	a := canDial(t)
+	a.dialErr = errors.New("sem rede")
+	if err := a.start(); err == nil {
+		t.Fatal("sem erro")
+	}
+	if a.states() != "" || a.audio.micOpen() || a.log.count("fechar microfone") != 1 {
+		t.Fatalf("vivas %q, %q", a.states(), a.log.all())
+	}
+	if _, _, err := a.st.Message(callerJID, "call-"+testCallID); err == nil {
+		t.Fatal("gravou a linha de uma ligação que não saiu")
+	}
+	a.dialErr = nil
+	if err := a.start(); err != nil {
+		t.Fatalf("o lugar continuou ocupado: %v", err)
+	}
+}
+
+func TestQuandoNaoDaParaLigar(t *testing.T) {
+	a := canDial(t)
+	me := a.me()
+	for chat, want := range map[string]error{
+		"120363000000000000@g.us":       errCallTarget,
+		"120363000000000000@newsletter": errCallTarget,
+		"status@broadcast":              errStatusSend, // já barrado antes
+		"":                              errCallTarget,
+		me:                              errCallSelf,
+	} {
+		err := a.cli.Call(ipc.Request{Op: ipc.OpStartCall, Chat: chat}, nil)
+		if err == nil || err.Error() != want.Error() {
+			t.Errorf("%q: %v, quer %v", chat, err, want)
+		}
+	}
+	a.mu.Lock()
+	a.status.State = "offline"
+	a.mu.Unlock()
+	if err := a.start(); err == nil || err.Error() != errOffline.Error() {
+		t.Errorf("sem conexão: %v", err)
+	}
+	a.mu.Lock()
+	a.status.State = "online"
+	a.mu.Unlock()
+	a.offer(time.Now()) // a própria pessoa está ligando
+	if err := a.start(); err == nil || err.Error() != errTheyCall.Error() {
+		t.Errorf("tocando: %v", err)
+	}
+	if len(a.dialed) != 0 || a.log.count("abrir microfone") != 0 {
+		t.Fatalf("saiu ligação: %v", a.dialed)
+	}
+}
+
+func TestUmaLigacaoPorVez(t *testing.T) {
+	a := canDial(t)
+	a.calling()
+	if err := a.start(); err == nil || err.Error() != errBusyCall.Error() {
+		t.Fatalf("segunda: %v", err)
+	}
+	if a.offerGate(meowcaller.Offer{}) {
+		t.Fatal("aceitou atender outra no meio")
+	}
+	if len(a.dialed) != 1 {
+		t.Fatalf("ligações: %v", a.dialed)
+	}
+}
+
+func TestSemAOpcaoNaoLiga(t *testing.T) {
+	d := daemonComChamadas(t)
+	err := d.cli.Call(ipc.Request{Op: ipc.OpStartCall, Chat: callerJID}, nil)
+	if err == nil || err.Error() != errCallsOff.Error() {
+		t.Fatalf("erro: %v", err)
+	}
+	var st ipc.Status
+	if err := d.cli.Call(ipc.Request{Op: ipc.OpStatus}, &st); err != nil || st.CanCall {
+		t.Fatalf("status: %+v %v", st, err)
+	}
+	old, oldLook := newCallClient, lookPath
+	newCallClient = func(*Daemon) error { return nil }
+	lookPath = func(string) (string, error) { return "/bin/gst", nil }
+	t.Cleanup(func() { newCallClient, lookPath = old, oldLook })
+	d.cfg.Calls.Answer = true
+	d.enableCalls()
+	if err := d.cli.Call(ipc.Request{Op: ipc.OpStatus}, &st); err != nil || !st.CanCall {
+		t.Fatalf("status com a opção: %+v %v", st, err)
+	}
+}
+
+func TestLinhaDeChamadaNaoViraMensagem(t *testing.T) {
+	a := canDial(t)
+	a.calling()
+	for _, req := range []ipc.Request{
+		{Op: ipc.OpRevoke, Chat: callerJID, Msg: "call-" + testCallID},
+		{Op: ipc.OpEdit, Chat: callerJID, Msg: "call-" + testCallID, Text: "x"},
+		{Op: ipc.OpForward, SrcChat: callerJID, Chat: callerJID, Msg: "call-" + testCallID},
+	} {
+		if err := a.cli.Call(req, nil); err == nil || err.Error() != errOwnLine.Error() {
+			t.Errorf("%s: %v", req.Op, err)
+		}
 	}
 }

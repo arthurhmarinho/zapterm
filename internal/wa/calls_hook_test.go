@@ -37,7 +37,7 @@ func TestGanchoDeChamadasNoWhatsmeow(t *testing.T) {
 }
 
 // Criar um meowcaller.NewClient muda o que o aparelho responde a quem liga:
-// fora dos testes, só answer.go (que o faz com [calls] answer) e o áudio
+// fora dos testes, só answer.go (que o faz com [calls] answer) e dial.go
 // podem importar a biblioteca.
 func TestSoOAtendimentoUsaAMeowcaller(t *testing.T) {
 	files := 0
@@ -51,7 +51,7 @@ func TestSoOAtendimentoUsaAMeowcaller(t *testing.T) {
 				return err
 			}
 			files++
-			if filepath.ToSlash(path) == "../../internal/wa/answer.go" {
+			if p := filepath.ToSlash(path); p == "../../internal/wa/answer.go" || p == "../../internal/wa/dial.go" {
 				return nil
 			}
 			for _, i := range tree.Imports {
