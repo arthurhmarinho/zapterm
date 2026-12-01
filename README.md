@@ -365,6 +365,10 @@ zapterm media <jid> <id>   # baixa a mídia de uma mensagem
 (MPL-2.0) e o [Bubble Tea](https://github.com/charmbracelet/bubbletea)
 (MIT).
 
+Em [third_party/meowcaller](third_party/meowcaller/VENDOR.md) há uma cópia da
+[meowcaller](https://github.com/purpshell/meowcaller), © Rajeh Taher, sob a
+[licença MIT](third_party/meowcaller/LICENSE).
+
 Os nomes dos emojis (`internal/tui/emoji.tsv`) vêm do
 [CLDR](https://cldr.unicode.org/) e da lista `emoji-test.txt` do Unicode,
 © Unicode, Inc., sob a [Licença Unicode v3](https://www.unicode.org/license.txt).
