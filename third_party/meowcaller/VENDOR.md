@@ -53,8 +53,13 @@ import do whatsmeow e o `Player` recortando os quadros em `FrameSamples`.
 `mlow/internal/tables/tables.proto` mantém o `go_package` original, igual ao
 descritor dentro do `tables.pb.go` gerado.
 
-As versões das dependências novas (`pion/*`) são as do `go.mod` do fork.
-`rs/zerolog` e o whatsmeow já eram usados pelo zapterm e não mudaram.
+As versões das dependências novas (`pion/*`) são as do `go.mod` do fork,
+menos a `pion/dtls/v3`: subiu de v3.1.2 para **v3.1.4** por causa da
+GO-2026-6165 (panic ao ler um ServerKeyExchange ECDHE_PSK malformado,
+alcançável por `relay.ConnectRelayMedia`). Em 01/12/2026, com ela, o
+`govulncheck ./third_party/meowcaller/...` não aponta nada. Rode-o de novo a
+cada atualização. `rs/zerolog` e o whatsmeow já eram usados pelo zapterm e não
+mudaram.
 
 ## Como atualizar
 
