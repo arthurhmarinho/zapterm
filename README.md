@@ -105,6 +105,9 @@ teclado, com o visual do WhatsApp Web e as cores do seu tema.
   foto ou vídeo MP4 com legenda; antes de publicar o zapterm mostra quem vai
   ver e pede confirmação. No seu, `👁 N` conta quem viu (`v` lista) e `alt+d`
   apaga. O "visto" respeita `read_receipts` do config.
+- **Chamadas de voz** (experimental, desligado por padrão): com
+  `answer = true` em `[calls]` no config e `zapterm restart`, dá para
+  [atender pelo computador](#atender-chamadas-experimental).
 - **Central de mídia** (`alt+g`): as mesmas abas com tudo de todas as
   conversas, dizendo de onde é cada item; `ctrl+g` abre a conversa nele.
 
@@ -331,15 +334,48 @@ e mostra o caminho. Sem o arquivo, vale o padrão. Dá para:
 - **[colors]**: cores do destaque, dos balões, dos painéis (número ANSI ou
   hex);
 - **[apps]**: programa para vídeo, PDF, imagem e links;
-- **[interface]**: imagens, ícones da Nerd Font, largura da lista.
+- **[interface]**: imagens, ícones da Nerd Font, largura da lista;
+- **[calls]**: atender chamadas de voz pelo computador (abaixo).
 
 Mudanças valem ao reabrir o zapterm; as de privacidade também pedem
 reiniciar o daemon (`zapterm restart`).
 
+## Atender chamadas (experimental)
+
+Desligado por padrão. Para ligar:
+
+```toml
+[calls]
+answer = true
+```
+
+e `zapterm restart`. **Use fone:** não há cancelamento de eco. Entram o
+microfone e a saída padrão do PipeWire ou PulseAudio, pelo GStreamer.
+
+Com uma chamada tocando, a barra de baixo mostra quem liga, de qualquer
+tela:
+
+| Atalho | O que faz |
+|---|---|
+| `alt+l` | atende |
+| `alt+b` | recusa a que está tocando, ou desliga |
+| `alt+u` | liga e desliga o mudo |
+
+- Só chamadas de voz de uma pessoa. Vídeo e grupo continuam no celular, e
+  não há como ligar daqui.
+- É preciso um zapterm aberto para atender. A ligação desliga se o zapterm
+  que atendeu fechar, se o daemon sair, ou depois de 2 minutos sem nenhum
+  áudio do outro lado.
+- O microfone só abre depois que você atende.
+- Com a opção ligada, o computador avisa quem liga de que pode atender, em
+  toda chamada de voz que chega, mesmo que você não atenda.
+- Usa uma cópia da [meowcaller](third_party/meowcaller/VENDOR.md), que
+  depende de partes internas do WhatsApp e pode parar de funcionar.
+
 ## Limitações
 
-- Chamadas de voz e vídeo não são atendidas pelo zapterm (atenda no
-  celular); dá para recusar (`ctrl+o` na linha ou "Recusar" na
+- Sem a opção acima, chamadas de voz e vídeo não são atendidas pelo zapterm
+  (atenda no celular); dá para recusar (`ctrl+o` na linha ou "Recusar" na
   notificação) e a conversa mostra se foi atendida, recusada ou perdida.
 - Curtir ou reagir a um status fica de fora: a reação poderia ir para a sua
   lista toda de contatos.

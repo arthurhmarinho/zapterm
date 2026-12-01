@@ -145,8 +145,9 @@ type model struct {
 	// Chamadas vivas, pela linha delas na conversa (ipc.Call.Msg).
 	// endedCalls: as que terminaram desde o último pedido de "calls", para a
 	// resposta dele não trazer de volta uma chamada que já acabou.
-	liveCalls  map[string]ipc.Call
-	endedCalls map[string]bool
+	liveCalls   map[string]ipc.Call
+	endedCalls  map[string]bool
+	callTicking bool // há um callTickMsg marcado
 
 	editing    *ipc.Message  // mensagem sua sendo editada (alt+e)
 	chans      *chanDir      // explorar canais
@@ -766,7 +767,11 @@ func (m *model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case callsMsg:
 		m.onCalls(msg)
-		return m, nil
+		return m, m.tickCall()
+
+	case callTickMsg:
+		m.callTicking = false
+		return m, m.tickCall() // redesenha; para quando a ligação acaba
 
 	case stickersMsg:
 		if msg.tab != m.stickTab {
@@ -871,6 +876,7 @@ func (m *model) onEvent(f ipc.Frame) tea.Cmd {
 		return m.loadOutbox()
 	case ipc.EvCall:
 		m.onCallEvent(f.Data)
+		return m.tickCall()
 	case ipc.EvStatuses:
 		return m.loadStatuses()
 	case ipc.EvReload:

@@ -679,11 +679,18 @@ func (m *model) viewFooter() string {
 		help = "↑/↓ mensagem · alt+. menu · " + keyFor("reply") + " responder · " + keyFor("react") + " reagir · " + keyFor("open") + " abrir · " + keyFor("copy") + " copiar · " + keyFor("edit") + " editar · " + keyFor("delete") + " apagar · " + keyFor("forward") + " encaminhar · " + strings.ToUpper(keyFor("help")) + " ajuda"
 	}
 	left := sText2.Render(help)
-	if m.note != "" {
+	call := m.callBar(time.Now())
+	if call != "" {
+		left = call
+	}
+	if m.note != "" && call == "" {
 		left = fg(cDanger).Bold(true).Render("⚠ " + m.note)
 	}
 	if m.flash != "" && time.Since(m.flashAt) < 6*time.Second {
 		left = fg(cDanger).Render(m.flash)
+		if call != "" { // a barra da chamada não some atrás de um aviso
+			left = call + "  " + left
+		}
 	}
 	dot := fg(lipgloss.Color("#ffd279")).Render("●")
 	switch m.status {
@@ -834,6 +841,7 @@ func (m *model) viewHelp() string {
 			{keyFor("record"), "gravar mensagem de voz, ou clique no microfone (espaço para e ouve antes de enviar)"},
 			{"alt+v", "velocidade do áudio (1×, 1,5×, 2×)"}, {"←/→", "áudio tocando, campo vazio: volta/avança 5 s"},
 			{"alt+x", "para o áudio"},
+			{keyFor("call_answer") + " " + keyFor("call_hangup") + " " + keyFor("call_mute"), "chamada: atender, recusar ou desligar, mudo ([calls] no config)"},
 		}},
 		{"Chat", [][2]string{
 			{keyFor("profile"), "perfil do contato ou grupo: foto, recado, participantes, mídia (ou clique no cabeçalho)"},

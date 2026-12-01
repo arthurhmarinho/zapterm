@@ -2,6 +2,7 @@ package wa
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -65,10 +66,12 @@ func held(id string) bool {
 	return calls[id] != nil
 }
 
+const drainWait = 150 * time.Millisecond
+
 // drain devolve os estados dos EvCall que ainda chegarem.
 func (d *callDaemon) drain() []string {
 	var out []string
-	timeout := time.After(150 * time.Millisecond)
+	timeout := time.After(drainWait)
 	for {
 		select {
 		case f := <-d.cli.Events():
@@ -311,13 +314,14 @@ func TestRecusarEscolheAMaisRecente(t *testing.T) {
 	for name, newerFirst := range map[string]bool{"antiga primeiro": false, "recente primeiro": true} {
 		t.Run(name, func(t *testing.T) {
 			// A lista é um mapa: repetir evita acertar por sorte.
-			for range 80 {
-				d := daemonComChamadas(t)
+			d := daemonComChamadas(t)
+			for round := range 80 {
 				now := time.Now()
+				newer := fmt.Sprintf("RECENTE%d", round)
 				offers := []struct {
 					id string
 					at time.Time
-				}{{"ANTIGA", now.Add(-30 * time.Second)}, {"RECENTE", now}}
+				}{{fmt.Sprintf("ANTIGA%d", round), now.Add(-30 * time.Second)}, {newer, now}}
 				if newerFirst {
 					offers[0], offers[1] = offers[1], offers[0]
 				}
@@ -326,17 +330,25 @@ func TestRecusarEscolheAMaisRecente(t *testing.T) {
 					m.CallID = o.id
 					d.onEvent(&events.CallOffer{BasicCallMeta: m})
 				}
+				d.rejected = nil
 				rejectFromNotification(d)
-				if len(d.rejected) != 1 || d.rejected[0] != callerJID+" RECENTE" {
-					t.Fatalf("recusou %v", d.rejected)
+				if len(d.rejected) != 1 || d.rejected[0] != callerJID+" "+newer {
+					t.Fatalf("rodada %d: recusou %v", round, d.rejected)
 				}
-				callsMu.Lock()
-				for _, lc := range calls {
-					lc.stopTimer()
+				forgetAllCalls()
+				for len(d.cli.Events()) > 0 { // a fila da TUI de teste não pode encher
+					<-d.cli.Events()
 				}
-				clear(calls)
-				callsMu.Unlock()
 			}
 		})
 	}
+}
+
+func forgetAllCalls() {
+	callsMu.Lock()
+	defer callsMu.Unlock()
+	for _, lc := range calls {
+		lc.stopTimer()
+	}
+	clear(calls)
 }

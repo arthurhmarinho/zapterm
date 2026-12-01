@@ -80,6 +80,17 @@
 # archived = "alt+a"    # arquivadas
 # status = "alt+r"      # seção Status: ver, responder e publicar
 # me = "alt+y"          # Eu: foto, nome, recado, privacidade, novo grupo/canal e desconectar
+# call_answer = "alt+l" # atender a chamada que está tocando (ver [calls])
+# call_hangup = "alt+b" # recusar a que está tocando, ou desligar
+# call_mute = "alt+u"   # mudo na ligação
+
+[calls]
+# Atender chamadas de voz no computador (experimental). Use fone: não há
+# cancelamento de eco. Só chamadas de voz de uma pessoa; vídeo e grupo seguem
+# no celular. Precisa reiniciar o daemon: zapterm restart
+# Com true, cada chamada de voz que chega é avisada de que este computador
+# pode atender, mesmo que você não atenda.
+# answer = false
 
 [transcription]
 # Transcrição de áudio no próprio computador, com o whisper.cpp (opcional):

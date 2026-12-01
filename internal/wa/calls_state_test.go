@@ -3,6 +3,7 @@ package wa
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"log/slog"
 	"path/filepath"
@@ -24,6 +25,7 @@ type callDaemon struct {
 	*Daemon
 	t        *testing.T
 	cli      *ipc.Client
+	sock     string
 	rejected []string // "quem call-id" de cada RejectCall
 }
 
@@ -32,6 +34,10 @@ func daemonComChamadas(t *testing.T) *callDaemon {
 	t.Helper()
 	d, _ := daemonPareado(t)
 	cd := &callDaemon{Daemon: d, t: t}
+	// Nenhum teste abre o microfone nem toca som.
+	d.callAudioFn = func(func(string)) (callMic, callSpeaker, error) {
+		return nil, nil, errors.New("teste sem áudio")
+	}
 	d.rejectFn = func(_ context.Context, from types.JID, id string) error {
 		cd.rejected = append(cd.rejected, from.String()+" "+id)
 		return nil
@@ -41,7 +47,8 @@ func daemonComChamadas(t *testing.T) *callDaemon {
 	if err != nil {
 		t.Fatal(err)
 	}
-	d.srv = srv
+	d.srv, cd.sock = srv, sock
+	srv.OnClose = d.hangupFrom // como no Run, antes do Serve
 	go srv.Serve()
 	if cd.cli, err = ipc.Dial(sock); err != nil {
 		t.Fatal(err)
@@ -50,6 +57,9 @@ func daemonComChamadas(t *testing.T) *callDaemon {
 		callsMu.Lock()
 		for _, lc := range calls {
 			lc.stopTimer()
+			if lc.session != nil {
+				lc.session.release()
+			}
 		}
 		clear(calls)
 		callsMu.Unlock()

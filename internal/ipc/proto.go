@@ -69,6 +69,9 @@ const (
 	OpShowUI      = "show_ui"      // traz a TUI para frente, ou abre uma
 	OpRejectCall  = "reject_call"  // recusa a chamada tocando da linha Msg no Chat
 	OpCalls       = "calls"        // chamadas vivas: tocando ou atendidas ([]Call)
+	OpAnswerCall  = "answer_call"  // atende a chamada tocando da linha Msg no Chat; ela desliga se esta conexão cair
+	OpHangupCall  = "hangup_call"  // desliga a ligação atendida aqui
+	OpMuteCall    = "mute_call"    // Text "1" liga o mudo da ligação atendida aqui, "0" desliga
 	OpNewGroup    = "new_group"    // cria o grupo Text com os participantes Options (JIDs); devolve o JID
 	OpGroupSet    = "group_set"    // muda Text (name, topic, photo, announce, locked, approval, addmode, approve, reject) do grupo Chat para Options[0]
 	OpGroupReqs   = "group_reqs"   // pedidos para entrar no grupo Chat ([]ProfileMember)
@@ -120,6 +123,12 @@ type Call struct {
 	Video bool   `json:"video,omitempty"`
 	State string `json:"state"` // CallRinging, CallAnswered ou CallEnded
 	Since int64  `json:"since"` // desde quando está nesse estado (unix ms)
+	// CanAnswer: tocando, e dá para atender aqui.
+	CanAnswer bool `json:"can_answer,omitempty"`
+	// Here: atendida neste computador; Muted e Note valem só para ela.
+	Here  bool   `json:"here,omitempty"`
+	Muted bool   `json:"muted,omitempty"`
+	Note  string `json:"note,omitempty"` // problema no áudio, para mostrar
 }
 
 // Estados de Call. CallEnded só aparece em EvCall: OpCalls devolve as vivas.

@@ -27,6 +27,12 @@ func (m *model) onKey(k tea.KeyPressMsg) tea.Cmd {
 	if s != "ctrl+c" {
 		m.quitArmed = false
 	}
+	// Antes de qualquer painel: a chamada se atende e se desliga de onde for.
+	if m.status != "pairing" {
+		if cmd, ok := m.keyCall(s); ok {
+			return cmd
+		}
+	}
 	if m.viewing != nil {
 		switch s {
 		case "o":
@@ -174,7 +180,11 @@ func (m *model) onKey(k tea.KeyPressMsg) tea.Cmd {
 			return tea.Quit
 		}
 		m.quitArmed = true
-		m.setFlash("ctrl+c de novo para sair")
+		if m.inCall() {
+			m.setFlash("ctrl+c de novo para sair (a ligação desliga)")
+		} else {
+			m.setFlash("ctrl+c de novo para sair")
+		}
 		return nil
 	case "ctrl+f":
 		if m.active != "" {

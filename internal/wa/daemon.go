@@ -68,6 +68,8 @@ type Daemon struct {
 	decReactFn  func(context.Context, *events.Message) (*waE2E.ReactionMessage, error)
 	decSecretFn func(context.Context, *events.Message) (*waE2E.Message, error)
 
+	callAudioFn func(onFail func(string)) (callMic, callSpeaker, error) // o áudio falso dos testes
+
 	flying flights // envios em andamento, pelo ID (once.go)
 
 	changeMu  sync.Mutex                  // mudanças recebidas (authorize.go)
@@ -138,6 +140,9 @@ func Run(ctx context.Context, opt Options) error {
 	d.stop = stop
 	d.cli = whatsmeow.NewClient(device, waLogger{log.With("mod", "whatsmeow")})
 	d.cli.AddEventHandler(d.onEvent)
+	// Depois de onEvent: a chamada já está registrada quando a biblioteca a
+	// entrega. E antes de conectar, como ela exige.
+	d.enableCalls()
 	if device.ID != nil {
 		d.claimOwner(device.ID.User)
 		// A TUI precisa saber a conta (rascunhos, outbox) mesmo sem rede.
@@ -160,6 +165,7 @@ func Run(ctx context.Context, opt Options) error {
 	d.srv.OnClose = func(conn uint64) {
 		d.notif.setViewing(conn, "")
 		d.syncAvailability()
+		d.hangupFrom(conn) // quem atendeu sumiu: ninguém mais desligaria
 	}
 	go func() {
 		if err := d.srv.Serve(); err != nil {
@@ -194,6 +200,7 @@ func Run(ctx context.Context, opt Options) error {
 		}
 	}
 	defer d.cli.Disconnect()
+	defer d.hangupAll() // antes de desconectar, para o aviso de fim sair
 	if d.paired() {
 		go d.resumeChanges(ctx)
 	}
@@ -905,6 +912,12 @@ func (d *Daemon) handle(conn uint64, req ipc.Request) (res any, err error) {
 		return nil, d.rejectCall(ctx, req.Chat, req.Msg)
 	case ipc.OpCalls:
 		return d.ongoingCalls(), nil
+	case ipc.OpAnswerCall:
+		return nil, d.answerCall(conn, req.Chat, req.Msg)
+	case ipc.OpHangupCall:
+		return nil, d.hangupCall()
+	case ipc.OpMuteCall:
+		return nil, d.muteCall(req.Text == "1")
 	case ipc.OpGroupMember:
 		return nil, d.groupMember(ctx, req.Chat, req.Msg, req.Text)
 	case ipc.OpInviteLink:

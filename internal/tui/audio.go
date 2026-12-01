@@ -307,6 +307,10 @@ func (m *model) startRec() tea.Cmd {
 	if m.rec != nil || m.recReview != nil {
 		return nil
 	}
+	if m.inCall() {
+		m.setFlash("em ligação não dá para gravar")
+		return nil
+	}
 	base, err := paths.CacheDir()
 	if err != nil {
 		m.setFlash(err.Error())

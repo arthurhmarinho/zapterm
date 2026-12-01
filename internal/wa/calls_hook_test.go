@@ -36,11 +36,10 @@ func TestGanchoDeChamadasNoWhatsmeow(t *testing.T) {
 	}
 }
 
-// Nesta fase o zapterm só mostra e recusa chamadas. Criar um meowcaller.NewClient
-// muda o que o aparelho responde a quem liga, então nenhum código fora dos
-// testes pode sequer importar a biblioteca. Quando o atendimento entrar, este
-// teste sai junto.
-func TestDaemonNaoUsaAMeowcaller(t *testing.T) {
+// Criar um meowcaller.NewClient muda o que o aparelho responde a quem liga:
+// fora dos testes, só answer.go (que o faz com [calls] answer) e o áudio
+// podem importar a biblioteca.
+func TestSoOAtendimentoUsaAMeowcaller(t *testing.T) {
 	files := 0
 	for _, root := range []string{"../../cmd", "../../internal"} {
 		err := filepath.WalkDir(root, func(path string, e fs.DirEntry, err error) error {
@@ -52,6 +51,9 @@ func TestDaemonNaoUsaAMeowcaller(t *testing.T) {
 				return err
 			}
 			files++
+			if filepath.ToSlash(path) == "../../internal/wa/answer.go" {
+				return nil
+			}
 			for _, i := range tree.Imports {
 				if p, _ := strconv.Unquote(i.Path.Value); strings.Contains(p, "meowcaller") {
 					t.Errorf("%s importa %s", path, p)

@@ -2,8 +2,11 @@ package tui
 
 import (
 	"encoding/json"
+	"fmt"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/x/ansi"
 
 	"github.com/arthurhmarinho/zapterm/internal/ipc"
 )
@@ -71,6 +74,104 @@ func (m *model) setCall(c ipc.Call) {
 	}
 	delete(m.endedCalls, c.Msg)
 	m.liveCalls[c.Msg] = c
+}
+
+// ---------- atender aqui ----------
+//
+// Com [calls] answer no daemon, a chamada vem com CanAnswer (tocando) ou Here
+// (atendida aqui). Sem isso nada abaixo aparece e as teclas seguem como
+// sempre.
+
+type callTickMsg struct{}
+
+// barCall é a chamada da barra de baixo: a ligação daqui ou, sem ela, a mais
+// recente das que dá para atender.
+func (m *model) barCall() (ipc.Call, bool) {
+	var best ipc.Call
+	found := false
+	for _, c := range m.liveCalls {
+		if c.Here {
+			return c, true
+		}
+		if c.CanAnswer && (!found || c.Since > best.Since || c.Since == best.Since && c.Msg > best.Msg) {
+			best, found = c, true
+		}
+	}
+	return best, found
+}
+
+func (m *model) inCall() bool {
+	c, ok := m.barCall()
+	return ok && c.Here
+}
+
+// keyCall trata os atalhos da chamada, de qualquer tela. handled false: a
+// tecla segue o caminho normal (sem chamada, ou outra tecla).
+func (m *model) keyCall(s string) (tea.Cmd, bool) {
+	c, ok := m.barCall()
+	if !ok {
+		return nil, false
+	}
+	switch {
+	case s == "alt+l" && !c.Here:
+		if m.rec != nil || m.recReview != nil {
+			m.setFlash("termine a gravação antes de atender")
+			return nil, true
+		}
+		if m.play != nil {
+			m.stopPlay()
+			m.rerenderKeepingPlace()
+		}
+		m.setFlash("atendendo…")
+		return m.callOp(ipc.Request{Op: ipc.OpAnswerCall, Chat: c.Chat, Msg: c.Msg}, "use fone: não há cancelamento de eco"), true
+	case s == "alt+b" && c.Here:
+		return m.callOp(ipc.Request{Op: ipc.OpHangupCall}, "ligação encerrada"), true
+	case s == "alt+b":
+		return m.callOp(ipc.Request{Op: ipc.OpRejectCall, Chat: c.Chat, Msg: c.Msg}, "chamada recusada"), true
+	case s == "alt+u" && c.Here:
+		on := "1"
+		if c.Muted {
+			on = "0"
+		}
+		return m.call(ipc.Request{Op: ipc.OpMuteCall, Text: on}, nil, nil), true
+	}
+	return nil, false
+}
+
+func (m *model) callOp(req ipc.Request, done string) tea.Cmd {
+	return m.call(req, nil, func() tea.Msg { return flashMsg(done) })
+}
+
+// tickCall redesenha a cada segundo enquanto há ligação, para a duração.
+func (m *model) tickCall() tea.Cmd {
+	if m.callTicking || !m.inCall() {
+		return nil
+	}
+	m.callTicking = true
+	return tea.Tick(time.Second, func(time.Time) tea.Msg { return callTickMsg{} })
+}
+
+// callBar é o texto da chamada no lugar das dicas de baixo ("" = não há).
+func (m *model) callBar(now time.Time) string {
+	c, ok := m.barCall()
+	if !ok {
+		return ""
+	}
+	name := ansi.Truncate(c.Name, 24, "…")
+	if !c.Here {
+		return sGreen.Bold(true).Render("📞 "+name+" está ligando") + sText.Render(
+			" · "+keyFor("call_answer")+" atende · "+keyFor("call_hangup")+" recusa")
+	}
+	secs := max(0, int(now.Sub(time.UnixMilli(c.Since)).Seconds()))
+	mute, state := " muta", ""
+	if c.Muted {
+		mute, state = " volta o som", fg(cDanger).Bold(true).Render(" · MUDO")
+	}
+	bar := sGreen.Bold(true).Render(fmt.Sprintf("📞 em ligação com %s %d:%02d", name, secs/60, secs%60)) + state
+	if c.Note != "" {
+		return bar + fg(cDanger).Render(" · "+c.Note) + sText.Render(" · "+keyFor("call_hangup")+" desliga")
+	}
+	return bar + sText.Render(" · "+keyFor("call_hangup")+" desliga · "+keyFor("call_mute")+mute)
 }
 
 // isRingingCall: a linha é de uma chamada que está tocando agora.

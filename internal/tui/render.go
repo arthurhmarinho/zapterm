@@ -428,7 +428,11 @@ func (r msgRenderer) bubble(m ipc.Message, maxW int, showName, selected bool) st
 	case m.Card != nil && m.Kind == "other":
 		text = "" // o cartão diz tudo
 	case m.Kind == "other" && isRingingCall(m, r.calls):
-		text = sText2.Render(otherLabel(text) + " · ctrl+o recusa")
+		hint := " · ctrl+o recusa"
+		if r.calls[m.ID].CanAnswer {
+			hint = " · " + keyFor("call_answer") + " atende" + hint
+		}
+		text = sText2.Render(otherLabel(text) + hint)
 	case m.Kind == "other":
 		text = sText2.Render(otherLabel(text))
 	}

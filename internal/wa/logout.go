@@ -69,6 +69,7 @@ func (d *Daemon) logout(ctx context.Context) error {
 	if !d.cli.IsConnected() {
 		return errors.New("sem conexão com o WhatsApp; tente de novo")
 	}
+	d.hangupAll()
 	if err := d.cli.Logout(ctx); err != nil {
 		if d.cli.Store.ID != nil && strings.Contains(err.Error(), "deleting data from store") {
 			// O servidor já tirou o aparelho; só faltou limpar o arquivo daqui.
@@ -127,6 +128,7 @@ func (d *Daemon) exitSoon() {
 // apaga. Depois guarda o aviso para a tela de login e sai.
 func (d *Daemon) onLoggedOut(e *events.LoggedOut) {
 	d.log.Warn("sessão encerrada pelo celular", "reason", e.Reason)
+	d.hangupAll()
 	deadline := time.Now().Add(logoutWait)
 	for d.cli.Store.ID != nil && time.Now().Before(deadline) {
 		time.Sleep(50 * time.Millisecond)

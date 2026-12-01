@@ -43,6 +43,9 @@ type liveCall struct {
 	accepted time.Time   // atendida em algum aparelho
 	declined bool        // recusada em outro aparelho: guardada para correção
 	rejected bool        // recusada aqui: definitivo
+
+	engine  callHandle   // a chamada na meowcaller; nil = não dá para atender aqui
+	session *callSession // atendida (ou sendo atendida) neste computador
 }
 
 // ringing: a chamada está tocando e ainda dá para recusar.
@@ -73,6 +76,7 @@ var (
 const (
 	callRinging  = "ringing"
 	callAnswered = "answered"
+	callHere     = "here" // atendida neste computador
 	callRejected = "rejected"
 	callMissed   = "missed"
 )
@@ -84,8 +88,12 @@ func callText(video bool, state string, dur time.Duration) string {
 		icon, kind = "📹", "vídeo"
 	}
 	switch state {
-	case callAnswered:
-		t := fmt.Sprintf("%s Chamada de %s · atendida no celular", icon, kind)
+	case callAnswered, callHere:
+		where := "no celular"
+		if state == callHere {
+			where = "aqui"
+		}
+		t := fmt.Sprintf("%s Chamada de %s · atendida %s", icon, kind, where)
 		if s := int(dur.Round(time.Second).Seconds()); s > 0 {
 			t += fmt.Sprintf(" · %d:%02d", s/60, s%60)
 		}
@@ -178,9 +186,15 @@ func (d *Daemon) expireCall(id string, lc *liveCall) {
 	d.broadcastCall(id, lc, ipc.CallEnded, time.Now())
 }
 
+// ipcCall exige callsMu travado.
 func ipcCall(id string, lc *liveCall, state string, since time.Time) ipc.Call {
-	return ipc.Call{ID: id, Chat: lc.chat, Msg: lc.msgID, Name: lc.name, Video: lc.video,
+	c := ipc.Call{ID: id, Chat: lc.chat, Msg: lc.msgID, Name: lc.name, Video: lc.video,
 		State: state, Since: since.UnixMilli()}
+	c.CanAnswer = state == ipc.CallRinging && lc.engine != nil
+	if s := lc.session; s != nil && state == ipc.CallAnswered {
+		c.Here, c.Muted, c.Note = true, s.muted, s.note
+	}
+	return c
 }
 
 // broadcastCall exige callsMu travado.
@@ -222,6 +236,10 @@ func (d *Daemon) onCallAccept(e *events.CallAccept) {
 	d.log.Info("chamada atendida", "call", e.CallID, "from", e.From)
 	callsMu.Lock()
 	lc := calls[e.CallID]
+	if lc != nil && lc.session != nil {
+		callsMu.Unlock()
+		return // a ligação é daqui
+	}
 	if lc != nil && lc.accepted.IsZero() {
 		lc.accepted = time.Now()
 		lc.declined = false
@@ -299,6 +317,9 @@ func (d *Daemon) finishCall(callID, state string) {
 	if lc == nil {
 		return
 	}
+	if lc.session != nil {
+		lc.session.release() // o microfone fecha antes de qualquer outra coisa
+	}
 	state, dur := callOutcome(lc, state, time.Now())
 	if declined && state == callRejected {
 		return // a linha já diz isso
@@ -329,6 +350,11 @@ func (d *Daemon) finishCall(callID, state string) {
 // callOutcome decide como a chamada acabou: o estado dado, ou recusada,
 // atendida (com a duração até now) ou perdida.
 func callOutcome(lc *liveCall, state string, now time.Time) (string, time.Duration) {
+	// Atendida aqui vale mais que o que outro aparelho disser, menos que outro
+	// atendeu (aí a ligação não ficou aqui).
+	if lc.session != nil && !lc.rejected && state != callAnswered {
+		return callHere, now.Sub(lc.accepted)
+	}
 	switch {
 	case state != "":
 		return state, 0
@@ -352,10 +378,9 @@ func (d *Daemon) closeCallNotif(lc *liveCall) {
 
 var errNoCall = errors.New("essa chamada já terminou")
 
-// rejectCall recusa a chamada que está tocando: a da mensagem msgID, ou
-// (msgID vazio) a mais recente que estiver tocando na conversa.
-func (d *Daemon) rejectCall(ctx context.Context, chat, msgID string) error {
-	callsMu.Lock()
+// ringingCall é a chamada que está tocando na conversa: a da mensagem msgID,
+// ou (msgID vazio) a mais recente. Exige callsMu travado.
+func ringingCall(chat, msgID string) (string, *liveCall) {
 	var id string
 	var lc *liveCall
 	for k, c := range calls {
@@ -366,6 +391,14 @@ func (d *Daemon) rejectCall(ctx context.Context, chat, msgID string) error {
 			id, lc = k, c
 		}
 	}
+	return id, lc
+}
+
+// rejectCall recusa a chamada que está tocando: a da mensagem msgID, ou
+// (msgID vazio) a mais recente que estiver tocando na conversa.
+func (d *Daemon) rejectCall(ctx context.Context, chat, msgID string) error {
+	callsMu.Lock()
+	id, lc := ringingCall(chat, msgID)
 	callsMu.Unlock()
 	if lc == nil {
 		return errNoCall
@@ -373,6 +406,13 @@ func (d *Daemon) rejectCall(ctx context.Context, chat, msgID string) error {
 	reject := d.cli.RejectCall
 	if d.rejectFn != nil {
 		reject = d.rejectFn
+	}
+	callsMu.Lock()
+	engine := lc.engine
+	callsMu.Unlock()
+	if engine != nil {
+		// A recusa sai pela biblioteca, que assim também desfaz a parte dela.
+		reject = func(context.Context, types.JID, string) error { return engine.Reject() }
 	}
 	if err := reject(ctx, lc.creator, id); err != nil {
 		return err

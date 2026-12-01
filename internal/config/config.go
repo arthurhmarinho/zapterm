@@ -29,6 +29,13 @@ type Config struct {
 	Interface Interface         `toml:"interface"`
 	// Transcription: transcrição local de áudio (whisper.cpp, opcional).
 	Transcription Transcription `toml:"transcription"`
+	Calls         Calls         `toml:"calls"`
+}
+
+type Calls struct {
+	// Answer: atender chamadas de voz 1:1 aqui (experimental). false (padrão):
+	// o zapterm só avisa e recusa, e não participa da chamada.
+	Answer bool `toml:"answer"`
 }
 
 type Transcription struct {
@@ -97,7 +104,11 @@ var Actions = map[string]string{
 	"help":      "f1",
 	"archived":  "alt+a",
 	"me":        "alt+y",
-	"status":    "alt+r",
+	// Só têm efeito com uma chamada que dá para atender ([calls] answer).
+	"call_answer": "alt+l",
+	"call_hangup": "alt+b",
+	"call_mute":   "alt+u",
+	"status":      "alt+r",
 }
 
 // Defaults são os valores sem arquivo de config.

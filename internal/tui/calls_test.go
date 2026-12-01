@@ -6,6 +6,7 @@ import (
 	"io"
 	"log/slog"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -34,6 +35,7 @@ type daemonDeChamadas struct {
 	srv      *ipc.Server
 	mu       sync.Mutex
 	rejected []ipc.Request
+	reqs     []ipc.Request // atender, desligar, mudo e recusar
 }
 
 func tuiComChamadas(t *testing.T, reply func() (any, error)) (*model, *daemonDeChamadas) {
@@ -44,9 +46,12 @@ func tuiComChamadas(t *testing.T, reply func() (any, error)) (*model, *daemonDeC
 		switch req.Op {
 		case ipc.OpCalls:
 			return reply()
-		case ipc.OpRejectCall:
+		case ipc.OpRejectCall, ipc.OpAnswerCall, ipc.OpHangupCall, ipc.OpMuteCall:
 			d.mu.Lock()
-			d.rejected = append(d.rejected, req)
+			d.reqs = append(d.reqs, req)
+			if req.Op == ipc.OpRejectCall {
+				d.rejected = append(d.rejected, req)
+			}
 			d.mu.Unlock()
 		case ipc.OpStatus:
 			return ipc.Status{State: "online"}, nil
@@ -220,5 +225,147 @@ func TestCtrlORecusaAChamadaTocando(t *testing.T) {
 	defer d.mu.Unlock()
 	if len(d.rejected) != 1 || d.rejected[0].Chat != callChat || d.rejected[0].Msg != "call-X" {
 		t.Fatalf("pedido de recusa: %+v", d.rejected)
+	}
+}
+
+func answerable() ipc.Call {
+	c := liveCall(ipc.CallRinging)
+	c.CanAnswer, c.Name = true, "Fulana"
+	return c
+}
+
+func ongoingHere() ipc.Call {
+	c := liveCall(ipc.CallAnswered)
+	c.Here, c.Name = true, "Fulana"
+	return c
+}
+
+func footer(m *model) string { return ansi.Strip(m.viewFooter()) }
+
+// press manda a tecla e roda o que ela pedir.
+func press(m *model, key rune) tea.Cmd {
+	return m.onKey(tea.KeyPressMsg{Code: key, Mod: tea.ModAlt})
+}
+
+func (d *daemonDeChamadas) ops() []string {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	var out []string
+	for _, r := range d.reqs {
+		out = append(out, strings.TrimSpace(r.Op+" "+r.Msg+" "+r.Text))
+	}
+	return out
+}
+
+// Sem CanAnswer (opção desligada), a tela e as teclas ficam como antes.
+func TestSemAtendimentoNadaMuda(t *testing.T) {
+	m, d := tuiComChamadas(t, semChamadas)
+	showLine(m, callLine("📞 Chamada de voz recebida · atenda no celular"))
+	before := footer(m)
+	callEvent(m, liveCall(ipc.CallRinging))
+	if footer(m) != before || strings.Contains(ansi.Strip(m.vp.View()), "alt+l") {
+		t.Fatalf("a tela mudou: %q", footer(m))
+	}
+	for _, k := range []string{"alt+l", "alt+b", "alt+u"} {
+		if _, handled := m.keyCall(k); handled {
+			t.Errorf("%s foi tomada sem chamada para atender", k)
+		}
+	}
+	callEvent(m, liveCall(ipc.CallAnswered)) // atendida no celular
+	if footer(m) != before || len(d.ops()) != 0 {
+		t.Fatalf("rodapé %q, pedidos %v", footer(m), d.ops())
+	}
+}
+
+func TestAtenderPelaTUI(t *testing.T) {
+	m, d := tuiComChamadas(t, semChamadas)
+	showLine(m, callLine("📞 Chamada de voz recebida · atenda no celular"))
+	callEvent(m, answerable())
+	if got := footer(m); !strings.Contains(got, "Fulana está ligando") || !strings.Contains(got, "alt+l atende") {
+		t.Fatalf("barra: %q", got)
+	}
+	line := strings.Join(strings.Fields(strings.ReplaceAll(ansi.Strip(m.vp.View()), "┃", " ")), " ")
+	if !strings.Contains(line, "alt+l atende · ctrl+o recusa") {
+		t.Fatalf("linha: %q", line)
+	}
+	// Atende de qualquer tela: aqui, com a ajuda aberta e outra conversa.
+	m.help, m.active = true, ""
+	cmd := press(m, 'l')
+	if cmd == nil {
+		t.Fatal("alt+l não fez nada")
+	}
+	cmd()
+	if got := d.ops(); !slices.Equal(got, []string{"answer_call call-X"}) {
+		t.Fatalf("pedidos: %v", got)
+	}
+}
+
+func TestRecusarPelaBarra(t *testing.T) {
+	m, d := tuiComChamadas(t, semChamadas)
+	callEvent(m, answerable())
+	press(m, 'b')()
+	if got := d.ops(); !slices.Equal(got, []string{"reject_call call-X"}) {
+		t.Fatalf("pedidos: %v", got)
+	}
+}
+
+func TestLigacaoNaTUI(t *testing.T) {
+	m, d := tuiComChamadas(t, semChamadas)
+	callEvent(m, answerable())
+	c := ongoingHere()
+	c.Since = time.Now().Add(-65 * time.Second).UnixMilli()
+	raw, _ := json.Marshal(c)
+	if m.onEvent(ipc.Frame{Event: ipc.EvCall, Data: raw}) == nil || !m.callTicking {
+		t.Fatal("a duração não vai se atualizar")
+	}
+	if got := footer(m); !strings.Contains(got, "em ligação com Fulana 1:05") || !strings.Contains(got, "alt+b desliga") || strings.Contains(got, "MUDO") {
+		t.Fatalf("barra: %q", got)
+	}
+	press(m, 'u')()
+	c.Muted = true
+	callEvent(m, c)
+	if got := footer(m); !strings.Contains(got, "MUDO") {
+		t.Fatalf("barra: %q", got)
+	}
+	press(m, 'u')()
+	if m.startRec() != nil || m.rec != nil {
+		t.Fatal("gravou no meio da ligação")
+	}
+	// Outra chamada tocando não tira a ligação da barra.
+	other := answerable()
+	other.Msg, other.ID, other.Since = "call-Y", "Y", time.Now().UnixMilli()
+	callEvent(m, other)
+	press(m, 'b')()
+	want := []string{"mute_call  1", "mute_call  0", "hangup_call"}
+	if got := d.ops(); !slices.Equal(got, want) {
+		t.Fatalf("pedidos: %q", got)
+	}
+	c.Note = "o microfone parou"
+	callEvent(m, c)
+	if got := footer(m); !strings.Contains(got, "o microfone parou") {
+		t.Fatalf("barra: %q", got)
+	}
+	callEvent(m, liveCall(ipc.CallEnded))
+	other.State = ipc.CallEnded
+	callEvent(m, other)
+	if strings.Contains(footer(m), "ligação com") {
+		t.Fatalf("barra depois do fim: %q", footer(m))
+	}
+	m.Update(callTickMsg{})
+	if m.callTicking {
+		t.Fatal("o relógio continua sem ligação")
+	}
+}
+
+func TestNaoAtendeGravando(t *testing.T) {
+	m, d := tuiComChamadas(t, semChamadas)
+	callEvent(m, answerable())
+	m.rec = &recording{}
+	if cmd := press(m, 'l'); cmd != nil {
+		cmd()
+	}
+	m.rec = nil
+	if len(d.ops()) != 0 || !strings.Contains(m.flash, "gravação") {
+		t.Fatalf("pedidos %v, aviso %q", d.ops(), m.flash)
 	}
 }
