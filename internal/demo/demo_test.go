@@ -31,6 +31,10 @@ func TestDemoResponde(t *testing.T) {
 	if err := c.Call(ipc.Request{Op: ipc.OpSend, Chat: chats[0].JID, Text: "teste"}, &sent); err != nil || sent.Text != "teste" {
 		t.Fatalf("envio: %v %+v", err, sent)
 	}
+	var live []ipc.Call
+	if err := c.Call(ipc.Request{Op: ipc.OpCalls}, &live); err != nil || len(live) != 0 {
+		t.Fatalf("calls: %v %v", live, err)
+	}
 	if err := c.Call(ipc.Request{Op: ipc.OpSendFile, Chat: chats[0].JID}, nil); err == nil {
 		t.Fatal("envio de arquivo deveria ser recusado na demonstração")
 	}

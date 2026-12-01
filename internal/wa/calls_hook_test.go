@@ -2,9 +2,14 @@ package wa
 
 import (
 	"context"
+	"go/parser"
+	"go/token"
 	"io"
+	"io/fs"
 	"log/slog"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"testing"
 
 	"go.mau.fi/whatsmeow"
@@ -28,5 +33,37 @@ func TestGanchoDeChamadasNoWhatsmeow(t *testing.T) {
 	cli := whatsmeow.NewClient(container.NewDevice(), log)
 	if err := meowcaller.NewClient(cli).HookError(); err != nil {
 		t.Fatalf("a meowcaller não se liga a esta versão do whatsmeow: %v", err)
+	}
+}
+
+// Nesta fase o zapterm só mostra e recusa chamadas. Criar um meowcaller.NewClient
+// muda o que o aparelho responde a quem liga, então nenhum código fora dos
+// testes pode sequer importar a biblioteca. Quando o atendimento entrar, este
+// teste sai junto.
+func TestDaemonNaoUsaAMeowcaller(t *testing.T) {
+	files := 0
+	for _, root := range []string{"../../cmd", "../../internal"} {
+		err := filepath.WalkDir(root, func(path string, e fs.DirEntry, err error) error {
+			if err != nil || e.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
+				return err
+			}
+			tree, err := parser.ParseFile(token.NewFileSet(), path, nil, parser.ImportsOnly)
+			if err != nil {
+				return err
+			}
+			files++
+			for _, i := range tree.Imports {
+				if p, _ := strconv.Unquote(i.Path.Value); strings.Contains(p, "meowcaller") {
+					t.Errorf("%s importa %s", path, p)
+				}
+			}
+			return nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	if files < 50 {
+		t.Fatalf("só %d arquivos conferidos", files)
 	}
 }

@@ -171,6 +171,8 @@ func (d *server) handle(_ uint64, req ipc.Request) (any, error) {
 		return nil, nil
 	case ipc.OpAmAdmin:
 		return strings.HasSuffix(req.Chat, "@g.us"), nil
+	case ipc.OpCalls: // ninguém liga na demonstração
+		return []ipc.Call{}, nil
 	case ipc.OpGroupState: // Vendas e trocas: só admins escrevem
 		return ipc.GroupState{Announce: req.Chat == "120000000000000005@g.us"}, nil
 	case ipc.OpContacts:

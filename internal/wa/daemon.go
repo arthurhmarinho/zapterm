@@ -62,6 +62,7 @@ type Daemon struct {
 	audienceFn func(context.Context) ([]types.StatusPrivacy, error)
 	photoFn    func(context.Context, types.JID, []byte) (string, error)
 	showFn     func(chat, title, body, icon string, replaces uint32, extra ...string) (uint32, error)
+	rejectFn   func(ctx context.Context, from types.JID, callID string) error // o RejectCall falso dos testes
 
 	groupInfoFn func(context.Context, types.JID) (*types.GroupInfo, error)
 	decReactFn  func(context.Context, *events.Message) (*waE2E.ReactionMessage, error)
@@ -902,6 +903,8 @@ func (d *Daemon) handle(conn uint64, req ipc.Request) (res any, err error) {
 		return d.joinLink(ctx, req.Text)
 	case ipc.OpRejectCall:
 		return nil, d.rejectCall(ctx, req.Chat, req.Msg)
+	case ipc.OpCalls:
+		return d.ongoingCalls(), nil
 	case ipc.OpGroupMember:
 		return nil, d.groupMember(ctx, req.Chat, req.Msg, req.Text)
 	case ipc.OpInviteLink:

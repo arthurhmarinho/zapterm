@@ -1,9 +1,11 @@
 package wa
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"sync"
 	"time"
 
@@ -17,6 +19,10 @@ import (
 // atender fica para o celular, mas dá para recusar daqui e saber como a
 // chamada acabou. Cada uma vira uma linha na conversa que muda de estado:
 // tocando → atendida no celular (com a duração), recusada ou perdida.
+//
+// As TUIs acompanham o estado ao vivo (OpCalls e EvCall). Cada mudança é
+// enviada com callsMu travado, para os eventos saírem na ordem em que o
+// estado mudou.
 
 type liveCall struct {
 	chat     string // conversa (JID normalizado)
@@ -24,10 +30,17 @@ type liveCall struct {
 	creator  types.JID
 	name     string
 	video    bool
-	notif    uint32    // notificação "tocando" (0 = não mostrou)
-	accepted time.Time // atendida em algum aparelho
+	offered  time.Time   // quando começou a tocar
+	expiry   *time.Timer // limite de toque (callRingLimit)
+	expired  bool        // passou do limite: não está mais tocando
+	notif    uint32      // notificação "tocando" (0 = não mostrou)
+	accepted time.Time   // atendida em algum aparelho
 	rejected bool
 }
+
+// callRingLimit: depois disso a chamada não está mais tocando, mesmo que o fim
+// não tenha chegado.
+var callRingLimit = 2 * time.Minute
 
 var (
 	callsMu sync.Mutex
@@ -92,12 +105,11 @@ func (d *Daemon) onCallOffer(e *events.CallOffer) {
 	if creator.IsEmpty() {
 		creator = e.From
 	}
-	lc := &liveCall{chat: m.Chat, msgID: m.ID, creator: creator.ToNonAD(), name: m.SenderName, video: video}
-	callsMu.Lock()
-	calls[e.CallID] = lc
-	callsMu.Unlock()
+	lc := &liveCall{chat: m.Chat, msgID: m.ID, creator: creator.ToNonAD(), name: m.SenderName, video: video,
+		offered: e.Timestamp}
 
 	d.srv.Broadcast(ipc.EvMessage, m)
+	d.addCall(e.CallID, lc)
 	d.ensureName(from)
 	c := d.pushChat(m.Chat)
 	go func() {
@@ -116,6 +128,72 @@ func (d *Daemon) onCallOffer(e *events.CallOffer) {
 	}()
 }
 
+// addCall guarda a chamada e, se ainda está tocando, avisa as TUIs. A oferta
+// antiga, que chega ao reconectar, entra só para o fim dela marcar a linha.
+func (d *Daemon) addCall(id string, lc *liveCall) {
+	callsMu.Lock()
+	defer callsMu.Unlock()
+	calls[id] = lc
+	// min: relógio atrasado em relação ao do servidor não estica o limite.
+	left := min(callRingLimit, time.Until(lc.offered.Add(callRingLimit)))
+	if left <= 0 {
+		lc.expired = true
+		return
+	}
+	lc.expiry = time.AfterFunc(left, func() { d.expireCall(id, lc) })
+	d.broadcastCall(id, lc, ipc.CallRinging, lc.offered)
+}
+
+// expireCall: o toque passou do limite sem a chamada ser atendida nem
+// terminar. Ela continua na lista, para um fim atrasado marcar a linha.
+func (d *Daemon) expireCall(id string, lc *liveCall) {
+	callsMu.Lock()
+	defer callsMu.Unlock()
+	if calls[id] != lc || !lc.accepted.IsZero() || lc.expired {
+		return
+	}
+	lc.expired = true
+	d.broadcastCall(id, lc, ipc.CallEnded, time.Now())
+}
+
+func ipcCall(id string, lc *liveCall, state string, since time.Time) ipc.Call {
+	return ipc.Call{ID: id, Chat: lc.chat, Msg: lc.msgID, Name: lc.name, Video: lc.video,
+		State: state, Since: since.UnixMilli()}
+}
+
+// broadcastCall exige callsMu travado.
+func (d *Daemon) broadcastCall(id string, lc *liveCall, state string, since time.Time) {
+	d.srv.Broadcast(ipc.EvCall, ipcCall(id, lc, state, since))
+}
+
+// stopRinging cancela o limite de toque; exige callsMu travado.
+func (lc *liveCall) stopRinging() {
+	if lc.expiry != nil {
+		lc.expiry.Stop()
+	}
+}
+
+// ongoingCalls são as chamadas tocando ou atendidas, da mais antiga à mais
+// nova (OpCalls).
+func (d *Daemon) ongoingCalls() []ipc.Call {
+	callsMu.Lock()
+	defer callsMu.Unlock()
+	out := []ipc.Call{}
+	for id, lc := range calls {
+		switch {
+		case lc.rejected:
+		case !lc.accepted.IsZero():
+			out = append(out, ipcCall(id, lc, ipc.CallAnswered, lc.accepted))
+		case !lc.expired:
+			out = append(out, ipcCall(id, lc, ipc.CallRinging, lc.offered))
+		}
+	}
+	slices.SortFunc(out, func(a, b ipc.Call) int {
+		return cmp.Or(cmp.Compare(a.Since, b.Since), cmp.Compare(a.ID, b.ID))
+	})
+	return out
+}
+
 // onCallAccept: atendida em algum aparelho seu (o celular).
 func (d *Daemon) onCallAccept(e *events.CallAccept) {
 	d.log.Info("chamada atendida", "call", e.CallID, "from", e.From)
@@ -123,6 +201,8 @@ func (d *Daemon) onCallAccept(e *events.CallAccept) {
 	lc := calls[e.CallID]
 	if lc != nil && lc.accepted.IsZero() {
 		lc.accepted = time.Now()
+		lc.stopRinging()
+		d.broadcastCall(e.CallID, lc, ipc.CallAnswered, lc.accepted)
 	}
 	callsMu.Unlock()
 	if lc == nil {
@@ -150,6 +230,10 @@ func (d *Daemon) finishCall(callID, state string) {
 	callsMu.Lock()
 	lc := calls[callID]
 	delete(calls, callID)
+	if lc != nil {
+		lc.stopRinging()
+		d.broadcastCall(callID, lc, ipc.CallEnded, time.Now())
+	}
 	callsMu.Unlock()
 	if lc == nil {
 		return
@@ -220,7 +304,11 @@ func (d *Daemon) rejectCall(ctx context.Context, chat, msgID string) error {
 	if lc == nil {
 		return errNoCall
 	}
-	if err := d.cli.RejectCall(ctx, lc.creator, id); err != nil {
+	reject := d.cli.RejectCall
+	if d.rejectFn != nil {
+		reject = d.rejectFn
+	}
+	if err := reject(ctx, lc.creator, id); err != nil {
 		return err
 	}
 	callsMu.Lock()

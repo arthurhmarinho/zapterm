@@ -142,6 +142,12 @@ type model struct {
 	micClickAt     time.Time       // último clique no botão de gravar
 	recReview      *recReview      // gravação parada esperando você ouvir e decidir
 
+	// Chamadas vivas, pela linha delas na conversa (ipc.Call.Msg).
+	// endedCalls: as que terminaram desde o último pedido de "calls", para a
+	// resposta dele não trazer de volta uma chamada que já acabou.
+	liveCalls  map[string]ipc.Call
+	endedCalls map[string]bool
+
 	editing    *ipc.Message  // mensagem sua sendo editada (alt+e)
 	chans      *chanDir      // explorar canais
 	stories    *stories      // seção Status aberta (alt+r)
@@ -325,7 +331,7 @@ func newSearch() textinput.Model {
 }
 
 func (m *model) Init() tea.Cmd {
-	return tea.Batch(m.loadChats(), m.loadStatus(), m.loadStatuses(), waitEvent(m.cli))
+	return tea.Batch(m.loadChats(), m.loadStatus(), m.loadStatuses(), m.loadCalls(), waitEvent(m.cli))
 }
 
 // ---------- comandos (rodam fora do loop de UI) ----------
@@ -737,6 +743,8 @@ func (m *model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if msg.cli != m.cli {
 			return m, nil
 		}
+		m.forgetCalls() // sem o daemon, não há como saber quando param de tocar
+		m.rerenderKeepingPlace()
 		m.status = "daemon caiu, reconectando"
 		return m, reconnect()
 
@@ -755,6 +763,10 @@ func (m *model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case mediaMsg:
 		return m, m.onMedia(msg)
+
+	case callsMsg:
+		m.onCalls(msg)
+		return m, nil
 
 	case stickersMsg:
 		if msg.tab != m.stickTab {
@@ -825,7 +837,7 @@ func (m *model) reloadAll() tea.Cmd {
 		m.gap, m.msgSel = false, -1 // as mensagens recarregam do fim
 		cmds = append(cmds, m.loadMessages(m.active, 0), m.loadPins(m.active), m.loadAdmin(m.active), m.loadGroupState(m.active))
 	}
-	cmds = append(cmds, m.loadStatuses())
+	cmds = append(cmds, m.loadStatuses(), m.loadCalls())
 	if m.tab == tabStarred {
 		cmds = append(cmds, m.loadStarred())
 	}
@@ -857,6 +869,8 @@ func (m *model) onEvent(f ipc.Frame) tea.Cmd {
 		}
 	case ipc.EvOutbox:
 		return m.loadOutbox()
+	case ipc.EvCall:
+		m.onCallEvent(f.Data)
 	case ipc.EvStatuses:
 		return m.loadStatuses()
 	case ipc.EvReload:
@@ -1078,7 +1092,7 @@ func (m *model) openMedia(i int) tea.Cmd {
 		// Contato com WhatsApp: abre a conversa com ele.
 		return m.open(m.chatFor(c.Chat, c.Title))
 	}
-	if isRingingCall(msg) {
+	if isRingingCall(msg, m.liveCalls) {
 		chat, id := msg.Chat, msg.ID
 		return m.call(ipc.Request{Op: ipc.OpRejectCall, Chat: chat, Msg: id}, nil,
 			func() tea.Msg { return flashMsg("chamada recusada") })
@@ -1672,6 +1686,7 @@ func (m *model) refreshMessages(toBottom bool) {
 		}
 		playID, elapsed := m.playState()
 		r := msgRenderer{w: w, isGroup: m.activeChat.Kind == "group", sel: sel, imgs: m.imgs, avatar: m.smallAvatar,
+			calls:  m.liveCalls,
 			playID: playID, elapsed: elapsed, selFrom: -1, selTo: -1, paused: m.play != nil && m.play.paused, speed: m.audioSpeed,
 			unreadID: m.unreadID, unreadN: m.unreadCount, notes: m.outNotes()}
 		if a, b, ok := m.selRange(); ok {

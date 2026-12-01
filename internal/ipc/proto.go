@@ -68,6 +68,7 @@ const (
 	OpUnread      = "unread"       // resumo de não lidas (para a barra)
 	OpShowUI      = "show_ui"      // traz a TUI para frente, ou abre uma
 	OpRejectCall  = "reject_call"  // recusa a chamada tocando da linha Msg no Chat
+	OpCalls       = "calls"        // chamadas vivas: tocando ou atendidas ([]Call)
 	OpNewGroup    = "new_group"    // cria o grupo Text com os participantes Options (JIDs); devolve o JID
 	OpGroupSet    = "group_set"    // muda Text (name, topic, photo, announce, locked, approval, addmode, approve, reject) do grupo Chat para Options[0]
 	OpGroupReqs   = "group_reqs"   // pedidos para entrar no grupo Chat ([]ProfileMember)
@@ -107,6 +108,25 @@ const (
 	EvMe       = "me"       // a sua privacidade mudou em outro aparelho
 	EvOutbox   = "outbox"   // um envio não saiu e ficou no outbox da conta (Data: o JID): leia de novo
 	EvCleared  = "cleared"  // conversa limpa (Data: o JID): recarregue as mensagens
+	EvCall     = "call"     // uma chamada mudou de estado (Data: Call)
+)
+
+// Call é uma chamada de voz ou vídeo recebida, enquanto está viva.
+type Call struct {
+	ID    string `json:"id"`   // call-id do WhatsApp
+	Chat  string `json:"chat"` // conversa
+	Msg   string `json:"msg"`  // linha da chamada na conversa
+	Name  string `json:"name"` // quem ligou
+	Video bool   `json:"video,omitempty"`
+	State string `json:"state"` // CallRinging, CallAnswered ou CallEnded
+	Since int64  `json:"since"` // desde quando está nesse estado (unix ms)
+}
+
+// Estados de Call. CallEnded só aparece em EvCall: OpCalls devolve as vivas.
+const (
+	CallRinging  = "ringing"
+	CallAnswered = "answered" // em outro aparelho seu
+	CallEnded    = "ended"
 )
 
 // Audience é quem vai ver um status seu, como escolhido no celular. Kind:
