@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"syscall"
 	"testing"
@@ -40,15 +41,24 @@ func TestMain(m *testing.M) {
 }
 
 // daemonDeTeste: "novo" responde como a versão atual, "antigo" não conhece
-// hello nem shutdown, "outra" é de outra versão, "morre" sai na hora.
+// hello nem shutdown, "outra" é de outra versão, "morre" sai na hora e
+// "lento" é de outra versão e demora a soltar a trava depois de fechar o
+// socket. Como o de verdade, cada um segura o daemon.lock enquanto vive.
 func daemonDeTeste(modo string) {
 	if modo == "morre" {
 		os.Exit(3)
 	}
+	if path, err := paths.Lock(); err == nil {
+		f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600)
+		if err != nil || syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB) != nil {
+			os.Exit(5) // "o daemon já está rodando"
+		}
+		defer runtime.KeepAlive(f)
+	}
 	fim := make(chan os.Signal, 1)
 	signal.Notify(fim, syscall.SIGTERM)
 	versao := buildinfo.V()
-	if modo == "outra" {
+	if modo == "outra" || modo == "lento" {
 		versao = "v0.0.1"
 	}
 	srv, err := ipc.Listen(paths.Socket(), func(_ uint64, r ipc.Request) (any, error) {
@@ -71,6 +81,9 @@ func daemonDeTeste(modo string) {
 	case <-time.After(20 * time.Second): // nunca sobra
 	}
 	srv.Close()
+	if modo == "lento" {
+		time.Sleep(1500 * time.Millisecond) // fechando um banco grande
+	}
 }
 
 func preparar(t *testing.T) string {
@@ -157,6 +170,36 @@ func TestConnectUsaTrocaOuSobe(t *testing.T) {
 		}
 		c.Close()
 	})
+}
+
+// O daemon fecha o socket antes de soltar a trava (ainda fecha o banco).
+// Subir outro nesse intervalo o faz sair na hora, e ninguém mais sobe.
+func TestTrocaEsperaATravaDoVelho(t *testing.T) {
+	for name, troca := range map[string]func() (*ipc.Client, error){
+		"restart": func() (*ipc.Client, error) {
+			if err := Stop(); err != nil {
+				return nil, err
+			}
+			return Start()
+		},
+		"TUI de outra versão": func() (*ipc.Client, error) {
+			c, _, err := Connect()
+			return c, err
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			preparar(t)
+			velho := subir(t, "lento")
+			c, err := troca()
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer c.Close()
+			if pid(t, c) == velho.Process.Pid {
+				t.Fatal("continua o daemon velho")
+			}
+		})
+	}
 }
 
 func TestDaemonQueSaiLogo(t *testing.T) {

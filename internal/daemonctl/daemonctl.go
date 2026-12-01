@@ -66,6 +66,9 @@ func SelfDeleted() bool {
 	return err == nil && strings.HasSuffix(p, " (deleted)")
 }
 
+// goneTimeout: quanto se espera o daemon velho fechar o banco e sair.
+const goneTimeout = 15 * time.Second
+
 // Connect devolve um cliente ligado ao daemon, subindo o daemon se preciso e
 // trocando-o se for de outra versão. stale = true: esta TUI é que está velha
 // (o binário mudou); o daemon foi mantido e ela deve pedir para reabrir.
@@ -79,7 +82,7 @@ func Connect() (cli *ipc.Client, stale bool, err error) {
 		}
 		// Reconcile já derrubou o daemon velho; segue para subir o novo.
 		c.Close()
-		waitGone(5 * time.Second)
+		waitGone(goneTimeout)
 	}
 	c, err := Start()
 	return c, false, err
@@ -139,15 +142,20 @@ func lockHeld() bool {
 	return false
 }
 
-// waitGone espera o socket parar de responder.
+// waitGone espera o daemon velho sair de vez: o socket some antes, enquanto
+// ele ainda fecha o banco com a trava na mão, e um daemon novo que suba nesse
+// intervalo sai na hora por causa dela.
 func waitGone(max time.Duration) bool {
 	deadline := time.Now().Add(max)
 	for time.Now().Before(deadline) {
 		c, err := ipc.Dial(paths.Socket())
 		if err != nil {
-			return true
+			if !lockHeld() {
+				return true
+			}
+		} else {
+			c.Close()
 		}
-		c.Close()
 		time.Sleep(100 * time.Millisecond)
 	}
 	return false
@@ -171,8 +179,8 @@ func Stop() error {
 			return fmt.Errorf("daemon antigo, sem como pedir que saia: %w", err)
 		}
 	}
-	if !waitGone(5 * time.Second) {
-		return errors.New("o daemon não encerrou em 5s")
+	if !waitGone(goneTimeout) {
+		return fmt.Errorf("o daemon não encerrou em %v", goneTimeout)
 	}
 	return nil
 }

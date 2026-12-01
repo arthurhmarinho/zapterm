@@ -212,7 +212,13 @@ func daemon(interactive bool, phone string) error {
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	return wa.Run(ctx, wa.Options{Log: log, QROut: qr, Phone: phone})
+	err = wa.Run(ctx, wa.Options{Log: log, QROut: qr, Phone: phone})
+	if err != nil {
+		// Em segundo plano o stderr se perde: sem isto, o log não diz por que
+		// o daemon saiu.
+		log.Error("o daemon saiu", "err", err)
+	}
+	return err
 }
 
 func dial() (*ipc.Client, error) {
