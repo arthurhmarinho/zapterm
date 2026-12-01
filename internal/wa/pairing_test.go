@@ -45,7 +45,8 @@ func daemonSemSessao(t *testing.T) *Daemon {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { srv.Close() })
-	d := &Daemon{log: log, st: st, srv: srv, status: ipc.Status{State: "pairing"}, notif: newNotifier(), avatars: newAvatars()}
+	d := &Daemon{log: log, st: st, srv: srv, status: ipc.Status{State: "pairing"}, notif: newNotifier()}
+	d.avatars = newAvatars(waPhotos{d})
 	d.cli = whatsmeow.NewClient(dev, waLogger{log})
 	return d
 }

@@ -15,7 +15,8 @@ teclado, com o visual do WhatsApp Web e as cores do seu tema.
 
 ## O que ele faz
 
-- **Conversas:** lista com fotos de perfil, fixados, não lidas, filtros
+- **Conversas:** lista com fotos de perfil (inclusive de canais, trocadas na
+  hora em que a pessoa troca), fixados, não lidas, filtros
   (Tudo · Não lidas · Grupos · Canais · ☰ as listas do celular, como
   Favoritas), arquivadas e busca, inclusive no
   texto das mensagens (sem diferenciar acento e maiúscula), pulando para a
@@ -30,8 +31,21 @@ teclado, com o visual do WhatsApp Web e as cores do seu tema.
 - **Grupos:** marcar alguém com `@` (lista de participantes enquanto você
   digita) e ver as menções em destaque; menção a você notifica mesmo em
   grupo silenciado.
+  Quem entra, sai, vira admin ou muda o grupo aparece numa linha discreta
+  (não conta como não lida nem notifica). Em grupo só de admins a caixa de
+  escrita fica bloqueada e diz por quê.
+- **Rascunhos:** o texto que ficou em cada conversa continua lá quando você
+  fecha e abre de novo (`~/.local/share/zapterm/drafts-<número>.json`, só seu
+  usuário lê); some ao enviar e ao desconectar.
+- **Reações:** "Fulano reagiu ❤️ à sua mensagem" notifica, respeitando
+  silenciado, arquivado, conversa em foco e `notify_preview`.
+- **Nada some calado:** mensagens de empresa (botões, listas, produtos,
+  pedidos), convites de grupo (`ctrl+o` entra), pagamentos e outros tipos
+  aparecem como texto ou marcador; o que ainda não deu para decifrar fica como
+  "aguardando esta mensagem" até chegar.
 - **Organizar:** fixar, arquivar, silenciar e marcar como lida pelo
-  próprio zapterm (sincroniza com o celular); nova conversa digitando um
+  próprio zapterm (sincroniza com o celular); a busca (`ctrl+p`) também acha
+  os contatos da agenda sem conversa; nova conversa digitando um
   número na busca.
 - **Mídia no terminal:** fotos, figurinhas (inclusive animadas) e
   miniaturas de vídeo dentro do balão, pelo protocolo gráfico do kitty.
@@ -68,7 +82,7 @@ teclado, com o visual do WhatsApp Web e as cores do seu tema.
   Links e Áudios, separadas por mês; `ctrl+g` mostra o item na conversa.
   Mídia antiga sem prévia é pedida de novo ao seu celular.
 - **Eu** (`alt+y` ou clique na sua foto no topo): uma tela com a sua foto,
-  nome, número e recado e as opções: trocar nome e recado, privacidade da
+  nome, número e recado e as opções: trocar nome, recado e foto (ou tirar a foto), privacidade da
   conta (visto por último, online, foto, status, confirmação de leitura, quem
   te põe em grupos, chamadas de desconhecidos), novo grupo, novo canal,
   explorar canais e **Desconectar**. Desconectar tira este computador de
@@ -84,10 +98,13 @@ teclado, com o visual do WhatsApp Web e as cores do seu tema.
   enquanto digita; colar um link `whatsapp.com/channel/…` + `enter` acha
   aquele canal) e segue; `alt+y` → Novo canal cria um seu. O diretório
   usa uma API interna do WhatsApp e pode parar de funcionar.
-- **Status** (`alt+r`): quem postou nas últimas 24 h, os não vistos
-  primeiro; `enter` vê (←/→ andam), `r` responde no privado citando o
-  status, `n` publica um status de texto. O "visto" respeita
-  `read_receipts` do config.
+- **Status** (`alt+r`, ou clique em "Conversas · Status ●N" no topo): seção
+  própria, com o seu, os recentes, os vistos e os silenciados no celular;
+  `↑/↓` troca de pessoa, `←/→` de status (ou clique nos lados do painel),
+  `r` responde no privado citando o status. `n` publica um texto e `f` uma
+  foto ou vídeo MP4 com legenda; antes de publicar o zapterm mostra quem vai
+  ver e pede confirmação. No seu, `👁 N` conta quem viu (`v` lista) e `alt+d`
+  apaga. O "visto" respeita `read_receipts` do config.
 - **Central de mídia** (`alt+g`): as mesmas abas com tudo de todas as
   conversas, dizendo de onde é cada item; `ctrl+g` abre a conversa nele.
 
@@ -278,15 +295,15 @@ O mouse também funciona (clique, botão direito para o menu da mensagem ou do c
 | `alt+s` | favoritar / desfavoritar a mensagem (sincroniza com o celular); o filtro **★** (`alt+5`) lista as favoritas |
 | `alt+m` | menu do chat: fixar, arquivar, silenciar, marcar como (não) lida, mensagens temporárias, bloquear, sair do grupo, limpar (guarda as favoritas) e apagar conversa (ou botão direito) |
 | `alt+i` | perfil do contato ou grupo (ou clique no cabeçalho) |
-| `alt+r` | status: ver, responder (`r`) e publicar um de texto (`n`) |
-| `alt+y` | Eu: sua foto, nome, recado, privacidade, novo grupo/canal e desconectar (ou clique na sua foto no topo) |
+| `alt+r` | seção Status: ver, responder (`r`), publicar texto (`n`) ou foto/vídeo (`f`) |
+| `alt+y` | Eu: sua foto (ver, trocar, tirar), nome, recado, privacidade, novo grupo/canal e desconectar (ou clique na sua foto no topo) |
 | `@` | marcar alguém num grupo |
 | `ctrl+v` | colar print para enviar |
 | `alt+f` ou o clipe | menu de anexar: foto ou vídeo, arquivo, figurinha, enquete, evento, contato |
 | painel de envio | `alt+q` HD · `alt+t` como figurinha · `alt+o` visualização única; o seletor aceita vários arquivos, e arrastar arquivos para o kitty também anexa |
 | `/` no campo vazio | os mesmos como comandos: `/foto`, `/arquivo`, `/figurinha`, `/enquete`, `/evento`, `/contato` (`esc` manda o texto como está) |
 | `ctrl+s` | figurinhas (favoritas do celular; `tab` troca para as recentes) |
-| `ctrl+t` | gravar mensagem de voz (`p` pausa e continua; espaço para e deixa ouvir antes de enviar) |
+| `ctrl+t` ou o microfone | gravar mensagem de voz; clicar de novo envia (`p` pausa e continua; espaço para e deixa ouvir antes de enviar) |
 | `ctrl+o` no áudio | toca / pausa (com mpv instalado; sem ele, toca do começo ao fim) |
 | `alt+v` | velocidade do áudio: 1×, 1,5×, 2× |
 | `←` / `→` | com áudio tocando e o campo vazio, volta / avança 5 s |
@@ -324,7 +341,8 @@ reiniciar o daemon (`zapterm restart`).
 - Chamadas de voz e vídeo não são atendidas pelo zapterm (atenda no
   celular); dá para recusar (`ctrl+o` na linha ou "Recusar" na
   notificação) e a conversa mostra se foi atendida, recusada ou perdida.
-- Status (stories) ficam de fora.
+- Curtir ou reagir a um status fica de fora: a reação poderia ir para a sua
+  lista toda de contatos.
 - Mídia, citações e reações das mensagens que vieram no pareamento (o
   histórico inicial) não estão disponíveis; só as que chegam depois.
 - Figurinhas favoritas antigas costumam ter expirado no servidor do

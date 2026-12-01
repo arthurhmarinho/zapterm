@@ -4,7 +4,9 @@ import (
 	"bufio"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -24,7 +26,15 @@ type Client struct {
 	closed  chan struct{}
 }
 
-var ErrClosed = errors.New("conexão com o daemon fechada")
+var (
+	ErrClosed  = errors.New("conexão com o daemon fechada")
+	ErrTimeout = errors.New("daemon não respondeu a tempo")
+)
+
+// Uncertain diz se o erro deixa em dúvida se o pedido foi feito.
+func Uncertain(err error) bool {
+	return errors.Is(err, ErrClosed) || errors.Is(err, ErrTimeout) || err != nil && strings.HasPrefix(err.Error(), UnconfirmedPrefix)
+}
 
 func Dial(path string) (*Client, error) {
 	c, err := net.DialTimeout("unix", path, time.Second)
@@ -62,23 +72,34 @@ func (cl *Client) Call(req Request, out any) error {
 	err := cl.enc.Encode(req)
 	cl.encMu.Unlock()
 	if err != nil {
-		return err
+		return fmt.Errorf("%w: %v", ErrClosed, err)
 	}
 
 	select {
 	case f := <-ch:
-		if f.Error != "" {
-			return errors.New(f.Error)
-		}
-		if out != nil && len(f.Data) > 0 {
-			return json.Unmarshal(f.Data, out)
-		}
-		return nil
+		return f.into(out)
 	case <-cl.closed:
+		// A resposta pode ter chegado junto com a queda.
+		select {
+		case f := <-ch:
+			return f.into(out)
+		default:
+		}
 		return ErrClosed
 	case <-time.After(callTimeout(req.Op)):
-		return errors.New("daemon não respondeu a tempo")
+		return ErrTimeout
 	}
+}
+
+// into decodifica a resposta em out (pode ser nil).
+func (f Frame) into(out any) error {
+	if f.Error != "" {
+		return errors.New(f.Error)
+	}
+	if out != nil && len(f.Data) > 0 {
+		return json.Unmarshal(f.Data, out)
+	}
+	return nil
 }
 
 // Hello pergunta a versão ao daemon. Um daemon anterior à OpHello responde com
@@ -118,9 +139,11 @@ func callTimeout(op string) time.Duration {
 		return 2 * time.Second
 	case OpShutdown:
 		return 5 * time.Second
-	case OpSendFile, OpTranscribe:
+	case OpSendAlbum:
+		return 16 * time.Minute // o daemon desiste em 15
+	case OpSendFile, OpPostStatus, OpTranscribe:
 		return 11 * time.Minute // upload grande; transcrição de áudio longo na CPU
-	case OpMedia, OpSendImage, OpStickers, OpSendSticker, OpSendAudio:
+	case OpMedia, OpSendImage, OpStickers, OpSendSticker, OpSendAudio, OpForward:
 		return 4 * time.Minute
 	case OpAvatar:
 		return 3 * time.Minute
@@ -141,7 +164,11 @@ func (cl *Client) loop() {
 		if f.Event != "" {
 			select {
 			case cl.events <- f:
-			default: // TUI atrasada perde evento; ela recarrega no próximo foco
+			default:
+				// Perder um evento deixaria a tela velha sem aviso: fecha a
+				// conexão, e a TUI reconecta e recarrega tudo.
+				cl.c.Close()
+				return
 			}
 			continue
 		}

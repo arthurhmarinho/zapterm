@@ -90,7 +90,7 @@ func (d *Daemon) sendStickerFile(ctx context.Context, chat, path, replyTo string
 	if err != nil {
 		return nil, err
 	}
-	up, err := d.cli.Upload(ctx, webp, whatsmeow.MediaImage)
+	up, err := d.upload(ctx, webp, whatsmeow.MediaImage)
 	if err != nil {
 		return nil, fmt.Errorf("upload: %w", err)
 	}

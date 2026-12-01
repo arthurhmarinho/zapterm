@@ -25,6 +25,9 @@ type Server struct {
 	clients map[*conn]struct{}
 	lastID  uint64
 
+	qmu    sync.Mutex
+	queues map[string][]func() // envios de texto à espera, por conversa
+
 	// OnClose é chamado (em goroutine própria) quando uma TUI desconecta.
 	OnClose func(conn uint64)
 }
@@ -143,8 +146,10 @@ func (s *Server) reader(cc *conn) {
 			continue
 		}
 		// Cada pedido roda em goroutine própria: um send lento não pode
-		// segurar a listagem de chats.
-		go func() {
+		// segurar a listagem de chats. Menos os textos da mesma conversa, que
+		// vão um de cada vez, na ordem em que chegaram (a fila começa aqui, no
+		// leitor: dentro da goroutine a ordem já seria outra).
+		run := func() {
 			f := Frame{ID: req.ID}
 			data, err := s.handle(cc.id, req)
 			if err != nil {
@@ -156,7 +161,44 @@ func (s *Server) reader(cc *conn) {
 				}
 			}
 			s.reply(cc, f)
-		}()
+		}
+		if req.Op == OpSend {
+			s.enqueue(req.Chat, run)
+		} else {
+			go run()
+		}
+	}
+}
+
+// enqueue põe o trabalho no fim da fila da conversa. A fila não depende da
+// conexão: o que foi aceito vai até o fim, mesmo que a TUI feche.
+func (s *Server) enqueue(chat string, run func()) {
+	s.qmu.Lock()
+	defer s.qmu.Unlock()
+	if s.queues == nil {
+		s.queues = map[string][]func(){}
+	}
+	q, running := s.queues[chat]
+	s.queues[chat] = append(q, run)
+	if !running {
+		go s.drain(chat)
+	}
+}
+
+// drain roda a fila até esvaziar, e então ela some.
+func (s *Server) drain(chat string) {
+	for {
+		s.qmu.Lock()
+		q := s.queues[chat]
+		if len(q) == 0 {
+			delete(s.queues, chat)
+			s.qmu.Unlock()
+			return
+		}
+		run := q[0]
+		s.queues[chat] = q[1:]
+		s.qmu.Unlock()
+		run()
 	}
 }
 

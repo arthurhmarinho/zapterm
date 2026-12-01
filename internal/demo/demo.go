@@ -40,7 +40,7 @@ type server struct {
 	msgs     map[string][]ipc.Message
 	me       *ipc.Me            // tela "Eu"
 	group    *ipc.GroupSettings // permissões do grupo da trilha
-	seen     map[string]bool    // status vistos
+	stories  []ipc.Message      // status de mentira
 	pairing  bool               // simula o daemon sem sessão (tela de login)
 	pair     ipc.PairInfo
 }
@@ -144,6 +144,9 @@ func (d *server) handle(_ uint64, req ipc.Request) (any, error) {
 		}
 		m := ipc.Message{ID: time.Now().Format("150405.000"), Chat: req.Chat, Sender: me, SenderName: "você",
 			FromMe: true, TS: time.Now().UnixMilli(), Kind: "text", Text: text, Status: 2}
+		if req.MsgID != "" {
+			m.ID = req.MsgID
+		}
 		d.lastSent = req
 		d.msgs[req.Chat] = append(d.msgs[req.Chat], m)
 		for i := range d.chats {
@@ -168,6 +171,13 @@ func (d *server) handle(_ uint64, req ipc.Request) (any, error) {
 		return nil, nil
 	case ipc.OpAmAdmin:
 		return strings.HasSuffix(req.Chat, "@g.us"), nil
+	case ipc.OpGroupState: // Vendas e trocas: só admins escrevem
+		return ipc.GroupState{Announce: req.Chat == "120000000000000005@g.us"}, nil
+	case ipc.OpContacts:
+		return []ipc.Chat{
+			{JID: "5511900000021@s.whatsapp.net", Name: "Tia Lúcia", Kind: "dm", LastStatus: -1},
+			{JID: "5511900000022@s.whatsapp.net", Name: "Mário Encanador", Kind: "dm", LastStatus: -1},
+		}, nil
 	case ipc.OpGroupByLink:
 		return ipc.GroupPreview{Name: "Corrida de domingo", Topic: "5 km no parque", Members: 42, JID: "120000000000000009@g.us"}, nil
 	case ipc.OpJoinLink:
@@ -205,6 +215,12 @@ func (d *server) handle(_ uint64, req ipc.Request) (any, error) {
 		d.lastSent = req
 		return nil, nil
 	case ipc.OpMsgInfo:
+		if req.Chat == "status@broadcast" {
+			now := time.Now()
+			return ipc.MsgInfo{FromMe: true, Read: []ipc.Who{
+				{Name: "Marina Alves", TS: now.Add(-20 * time.Minute).UnixMilli()},
+				{Name: "Bia Costa", TS: now.Add(-5 * time.Minute).UnixMilli()}}}, nil
+		}
 		return ipc.MsgInfo{FromMe: true, Read: []ipc.Who{{Name: "Marina Alves", TS: time.Now().UnixMilli()}},
 			Reactions: []ipc.Who{{Name: "Marina Alves", Emoji: "👍"}}}, nil
 	case ipc.OpPin:
@@ -271,31 +287,32 @@ func (d *server) handle(_ uint64, req ipc.Request) (any, error) {
 		}
 		return nil, nil
 	case ipc.OpStatuses:
-		now := time.Now().UnixMilli()
-		out := []ipc.Message{
-			{ID: "st1", Chat: "status@broadcast", Sender: "5511900000002@s.whatsapp.net", SenderName: "Diego Rocha",
-				TS: now - 3600000, Kind: "text", Text: "Dia de praia ☀️", Status: 3},
-			{ID: "st2", Chat: "status@broadcast", Sender: "5511900000001@s.whatsapp.net", SenderName: "Marina Alves",
-				TS: now - 1800000, Kind: "text", Text: "Exposição nova no museu!"},
-			{ID: "st3", Chat: "status@broadcast", Sender: "5511900000001@s.whatsapp.net", SenderName: "Marina Alves",
-				TS: now - 600000, Kind: "image", Text: "[imagem] a entrada"},
-		}
-		for i := range out {
-			if d.seen[out[i].ID] {
-				out[i].Status = 3
+		return d.statusList(), nil
+	case ipc.OpViewStatus:
+		for i := range d.stories {
+			if slices.Contains(req.Options, d.stories[i].ID) {
+				d.stories[i].Status = 3
 			}
 		}
-		return out, nil
-	case ipc.OpViewStatus:
-		if d.seen == nil {
-			d.seen = map[string]bool{}
-		}
-		for _, id := range req.Options {
-			d.seen[id] = true
-		}
+		go d.srv.Broadcast(ipc.EvStatuses, nil)
 		return nil, nil
-	case ipc.OpPostStatus:
+	case ipc.OpAudience:
+		return ipc.Audience{Kind: "contacts", Count: 4}, nil
+	case ipc.OpPostStatus: // nada sai daqui: o "publicado" só aparece na lista
 		d.lastSent = req
+		x := ipc.Message{ID: "meu" + time.Now().Format("150405.000"), Chat: "status@broadcast", Sender: me, SenderName: "você",
+			FromMe: true, TS: time.Now().UnixMilli(), Kind: "text", Text: req.Text, BgArgb: 0xFF128C7E, TextArgb: 0xFFFFFFFF}
+		if req.Path != "" {
+			x.Kind, x.Text, x.BgArgb = "image", strings.TrimSpace("[imagem] "+req.Text), 0
+			x.Media = demoPhoto()
+		}
+		d.stories = append(d.stories, x)
+		go d.srv.Broadcast(ipc.EvStatuses, nil)
+		return nil, nil
+	case ipc.OpDelStatus:
+		d.lastSent = req
+		d.stories = slices.DeleteFunc(d.stories, func(x ipc.Message) bool { return x.FromMe && x.ID == req.Msg })
+		go d.srv.Broadcast(ipc.EvStatuses, nil)
 		return nil, nil
 	case ipc.OpSubGroups:
 		if req.Chat != "120000000000000003@g.us" {
@@ -340,6 +357,10 @@ func (d *server) handle(_ uint64, req ipc.Request) (any, error) {
 				d.me.Name = req.Options[0]
 			case k == "about":
 				d.me.About = req.Options[0]
+			case k == "photo":
+				if d.me.Photo = nil; req.Options[0] != "" {
+					d.me.Photo = demoPhoto()
+				}
 			case strings.HasPrefix(k, "privacy:"):
 				d.me.Privacy[strings.TrimPrefix(k, "privacy:")] = req.Options[0]
 			}
@@ -446,6 +467,45 @@ func (d *server) handle(_ uint64, req ipc.Request) (any, error) {
 	return nil, errors.New("indisponível no modo demonstração")
 }
 
+// statusList devolve uma cópia: a TUI mexe na dela.
+func (d *server) statusList() []ipc.Message {
+	out := slices.Clone(d.stories)
+	for i := range out {
+		if out[i].Kind == "image" && out[i].Media == nil {
+			out[i].Media = demoPhoto()
+		}
+		if out[i].Kind == "video" {
+			out[i].Thumb = demoPhoto()
+		}
+	}
+	return out
+}
+
+// demoStories: quatro pessoas (foto, texto colorido, vídeo, um visto) e o seu.
+func demoStories(at func(int) int64) []ipc.Message {
+	const (
+		marina = "5511900000001@s.whatsapp.net"
+		diego  = "5511900000002@s.whatsapp.net"
+		bia    = "5511900000003@s.whatsapp.net"
+		ze     = "5511900000004@s.whatsapp.net"
+	)
+	out := []ipc.Message{
+		{ID: "st1", Sender: diego, SenderName: "Diego Rocha", TS: at(200), Kind: "text", Text: "Dia de praia ☀️", Status: 3,
+			BgArgb: 0xFFFFD279, TextArgb: 0xFFFFFFFF},
+		{ID: "st2", Sender: marina, SenderName: "Marina Alves", TS: at(30), Kind: "text", Text: "Exposição nova no museu!",
+			BgArgb: 0xFF7F66FF, TextArgb: 0xFFFFFFFF},
+		{ID: "st3", Sender: marina, SenderName: "Marina Alves", TS: at(10), Kind: "image", Text: "[imagem] a entrada", HasRaw: true},
+		{ID: "st4", Sender: bia, SenderName: "Bia Costa", TS: at(55), Kind: "video", Text: "[vídeo 0:14] show de ontem"},
+		{ID: "st5", Sender: ze, SenderName: "Oficina do Zé", TS: at(400), Kind: "text", Text: "Aberto até as 18h", Status: 3, StatusMuted: true},
+		{ID: "st0", Sender: me, SenderName: "você", FromMe: true, TS: at(90), Kind: "text", Text: "café e código",
+			BgArgb: 0xFF128C7E, TextArgb: 0xFFFFFFFF, Views: 2},
+	}
+	for i := range out {
+		out[i].Chat = "status@broadcast"
+	}
+	return out
+}
+
 // demoPhoto desenha uma foto de perfil de mentira (um degradê com um círculo)
 // num arquivo temporário; nenhuma foto de verdade é usada.
 func demoPhoto() *ipc.Media {
@@ -485,6 +545,7 @@ func (d *server) seed(now time.Time) {
 		{JID: "120000000000000005@g.us", Name: "Vendas e trocas", Kind: "group", IsGroup: true, Archived: true, Muted: true, LastTS: at(30), LastText: "[imagem] bicicleta aro 29", Unread: 31, LastStatus: -1},
 	}
 
+	d.stories = demoStories(at)
 	marina, trilha := d.chats[0].JID, d.chats[1].JID
 	rafa, lu := "5511900000010@s.whatsapp.net", "5511900000011@s.whatsapp.net"
 	d.msgs = map[string][]ipc.Message{

@@ -9,6 +9,7 @@ import (
 	"github.com/sahilm/fuzzy"
 
 	"github.com/arthurhmarinho/zapterm/internal/ipc"
+	"github.com/arthurhmarinho/zapterm/internal/outbox"
 )
 
 // ---------- teclado ----------
@@ -55,6 +56,9 @@ func (m *model) onKey(k tea.KeyPressMsg) tea.Cmd {
 	if m.status == "pairing" {
 		return m.keyLogin(s) // sem sessão: só a tela de login
 	}
+	if m.stories != nil {
+		return m.keyStatus(s)
+	}
 	if m.meOpen && !m.searching {
 		if s == "tab" || s == "shift+tab" || s == "ctrl+p" {
 			m.closeMe() // sair para a lista ou a busca fecha a tela
@@ -64,9 +68,6 @@ func (m *model) onKey(k tea.KeyPressMsg) tea.Cmd {
 	}
 	if m.chans != nil && !m.searching {
 		return m.keyChannelDir(k)
-	}
-	if m.stories != nil && !m.searching {
-		return m.keyStatus(s)
 	}
 	if m.galleryShown() && !m.searching {
 		return m.keyGallery(s)
@@ -140,6 +141,13 @@ func (m *model) onKey(k tea.KeyPressMsg) tea.Cmd {
 			return nil
 		case "right":
 			m.seekAudio(5)
+			return nil
+		}
+	}
+	switch s {
+	case "ctrl+s", "ctrl+t", "alt+f", "ctrl+v", "ctrl+r", "alt+e", "ctrl+up":
+		if reason := m.cantWrite(); reason != "" {
+			m.setFlash(reason)
 			return nil
 		}
 	}
@@ -225,13 +233,23 @@ func (m *model) onKey(k tea.KeyPressMsg) tea.Cmd {
 		return m.openDeleteMenu()
 	case "alt+.":
 		return m.openMsgMenu()
+	case "alt+j":
+		if it, ok := m.selectedOut(); ok {
+			return m.editOut(it)
+		}
+		return nil
+	case "alt+k":
+		if it, ok := m.selectedOut(); ok {
+			return m.discardOut(it)
+		}
+		return nil
 	case "alt+z":
 		m.undoDelete()
 		return nil
 	case "alt+w":
 		return m.startForward()
 	case "ctrl+e":
-		if m.active != "" && m.sel() >= 0 && m.msgs[m.sel()].Kind != "revoked" {
+		if m.active != "" && m.sel() >= 0 && !inert(m.msgs[m.sel()]) {
 			m.reacting, m.picking = true, false
 			m.layout()
 		}
@@ -258,7 +276,7 @@ func (m *model) onKey(k tea.KeyPressMsg) tea.Cmd {
 	case "alt+y":
 		return m.openMe()
 	case "alt+r":
-		return m.openStatus()
+		return m.toggleStatus()
 	case "alt+s":
 		return m.toggleStar()
 	case "alt+p":
@@ -348,6 +366,13 @@ func (m *model) onKey(k tea.KeyPressMsg) tea.Cmd {
 		}
 	}
 
+	// Grupo só de admins: nada se escreve (reagir, copiar e navegar seguem).
+	if reason := m.cantWrite(); reason != "" {
+		if k.Text != "" {
+			m.setFlash(reason)
+		}
+		return nil
+	}
 	// Todo o resto é texto.
 	var cmd tea.Cmd
 	before := m.input.Value()
@@ -445,11 +470,15 @@ func (m *model) keySearch(k tea.KeyPressMsg) tea.Cmd {
 				m.setFlash("escolha uma pessoa (não grupo nem canal)")
 				return nil
 			}
+			cmd, ok := m.queue(outbox.Item{Kind: "other", Label: "[contato: " + c.Name + "]",
+				Req: ipc.Request{Op: ipc.OpSendContact, Chat: m.active, Msg: c.JID, Text: c.Name}})
+			if !ok {
+				return nil
+			}
 			m.pickingContact = false
 			m.stopSearch(true)
 			m.focus = paneChat
-			m.setFlash("mandando o contato de " + c.Name + "…")
-			return m.send(ipc.Request{Op: ipc.OpSendContact, Chat: m.active, Msg: c.JID, Text: c.Name})
+			return cmd
 		}
 		return m.open(c)
 	case "up", "ctrl+k":
@@ -465,18 +494,35 @@ func (m *model) keySearch(k tea.KeyPressMsg) tea.Cmd {
 	if m.search.Value() != before {
 		m.cursor, m.offset = 0, 0
 		m.applyFilter()
-		return tea.Batch(cmd, m.scheduleSearch())
+		return tea.Batch(cmd, m.scheduleSearch(), m.loadContacts())
 	}
 	return cmd
 }
 
 func (m *model) onEnter() tea.Cmd {
+	if reason := m.cantWrite(); reason != "" {
+		if c, ok := m.selected(); ok && m.focus == paneList {
+			return m.open(c)
+		}
+		m.setFlash(reason)
+		return nil
+	}
 	text := strings.TrimSpace(m.input.Value())
 	if e := m.editing; e != nil {
+		if text == "" {
+			m.setFlash("texto vazio: para tirar a mensagem, apague (alt+d)")
+			return nil
+		}
+		it := withReply(outbox.Item{Kind: "text", Text: text}, e) // ReplyTo guarda a editada
+		it.Quote, it.Req = nil, ipc.Request{Op: ipc.OpEdit, Chat: e.Chat, Msg: e.ID, Text: text}
+		cmd, ok := m.queue(it)
+		if !ok {
+			return nil
+		}
 		m.editing = nil
 		m.input.Reset()
 		m.layout()
-		return m.call(ipc.Request{Op: ipc.OpEdit, Chat: e.Chat, Msg: e.ID, Text: text}, nil, nil)
+		return cmd
 	}
 	if m.attach != nil {
 		// send_file decide pelo tipo: foto, vídeo, áudio ou documento.
@@ -488,23 +534,27 @@ func (m *model) onEnter() tea.Cmd {
 				return m.open(c)
 			}
 		}
+		if it, ok := m.selectedOut(); ok && m.focus == paneChat {
+			return m.retryOut(it) // não enviada: tenta de novo
+		}
 		return nil
 	}
 	if m.active == "" {
 		m.setFlash("abra um chat antes de enviar")
 		return nil
 	}
+	typed, mentioned := text, m.mentioned
 	text, mentions := m.resolveMentions(text)
-	req := ipc.Request{Op: ipc.OpSend, Chat: m.active, Text: text, Mentions: mentions}
-	if m.replyTo != nil {
-		req.ReplyTo = m.replyRef()
+	cmd, ok := m.queue(withReply(outbox.Item{Kind: "text", Label: typed, Text: typed, Mentioned: mentioned,
+		Req: ipc.Request{Op: ipc.OpSend, Chat: m.active, Text: text, Mentions: mentions}}, m.replyTo))
+	if !ok {
+		m.mentioned = mentioned // nada mudou no campo
+		return nil
 	}
-	m.replyTo, m.msgSel = nil, -1
-	m.input.Reset()
-	m.layout()
+	m.clearField() // o rascunho sai do arquivo já
 	// Mandar a mensagem já encerra o "digitando" do outro lado.
 	m.typingChat, m.typingSentAt = "", time.Time{}
-	return m.send(req)
+	return cmd
 }
 
 func (m *model) startReply() tea.Cmd {
@@ -513,6 +563,9 @@ func (m *model) startReply() tea.Cmd {
 		return nil
 	}
 	msg := m.msgs[i]
+	if msg.Kind == ipc.KindSystem || msg.Kind == ipc.KindWaiting || msg.Kind == "revoked" || isLocal(msg) {
+		return nil
+	}
 	m.replyTo = &msg
 	m.layout()
 	return nil
@@ -559,6 +612,9 @@ func (m *model) onClick(c tea.MouseClickMsg) tea.Cmd {
 	}
 	g := m.geom()
 	x, y := c.X, c.Y
+	if m.stories != nil {
+		return m.clickStatus(g, x, y)
+	}
 	if x < g.listW {
 		return m.clickList(g, x, y, c)
 	}
@@ -567,6 +623,9 @@ func (m *model) onClick(c tea.MouseClickMsg) tea.Cmd {
 	}
 	if m.meOpen {
 		return m.clickMe(y)
+	}
+	if m.chans != nil {
+		return m.clickChannelDir(y)
 	}
 	if m.galleryShown() && m.gallery.all() {
 		if y <= 1 {
@@ -619,9 +678,17 @@ func (m *model) onClick(c tea.MouseClickMsg) tea.Cmd {
 		m.setSel(i)
 	case y >= g.inputY:
 		m.focus = paneChat
-		// Botões dentro da caixa: figurinha e clipe.
+		if reason := m.cantWrite(); reason != "" {
+			m.setFlash(reason)
+			return nil
+		}
+		// Botões dentro da caixa: microfone, figurinha e clipe.
 		switch {
-		case abs(x-g.stickerBtnX) <= 1:
+		case abs(x-g.micBtnX) <= 1:
+			if c.Button == tea.MouseLeft && y < g.footerY {
+				return m.clickMic()
+			}
+		case x >= g.stickerBtnX-1 && x < g.clipBtnX-1:
 			return m.openStickers()
 		case abs(x-g.clipBtnX) <= 1:
 			return m.openAttachMenu()
@@ -691,7 +758,7 @@ func (m *model) keyReact(s string) tea.Cmd {
 func (m *model) editLast() tea.Cmd {
 	for i := len(m.msgs) - 1; i >= 0; i-- {
 		x := m.msgs[i]
-		if x.FromMe && x.Kind == "text" {
+		if x.FromMe && x.Kind == "text" && !isLocal(x) {
 			m.msgSel = i
 			m.refreshMessages(false)
 			m.ensureSelVisible()
@@ -707,8 +774,8 @@ func (m *model) clickList(g geometry, x, y int, c tea.MouseClickMsg) tea.Cmd {
 	switch {
 	case y == g.titleY && m.archived:
 		m.setArchived(false)
-	case y <= g.titleY+1 && m.me != "":
-		return m.openMe() // clique no seu nome: tela "Eu"
+	case y <= g.titleY+1 && !m.archived:
+		return m.clickTitle(x, y) // uma seção, ou o seu nome (tela "Eu")
 	case y >= g.searchY && y < g.searchY+3:
 		m.startSearch()
 	case y == g.chipsY && !m.archived:
@@ -747,6 +814,9 @@ func (m *model) onWheel(w tea.MouseWheelMsg) tea.Cmd {
 	default:
 		return nil
 	}
+	if m.stories != nil {
+		return m.wheelStatus(g, w.X, sign(d))
+	}
 	if w.X < g.listW {
 		// A roda rola a lista sem mexer na seleção.
 		step := 1
@@ -756,12 +826,28 @@ func (m *model) onWheel(w tea.MouseWheelMsg) tea.Cmd {
 		m.offset = max(0, min(m.offset+step, len(m.list)-m.listRows()))
 		return nil
 	}
+	// Uma tela por cima da conversa fica com a roda: rolar a conversa
+	// escondida carregaria mensagens antigas sem ninguém ver.
+	switch {
+	case m.chans != nil:
+		m.chans.move(sign(d))
+		return nil
+	case m.meOpen, m.galleryShown(), m.profileOpen:
+		return nil
+	}
 	if d < 0 {
 		m.vp.ScrollUp(-d)
 	} else {
 		m.vp.ScrollDown(d)
 	}
 	return tea.Batch(m.maybeLoadOlder(), m.maybeLoadNewer())
+}
+
+func sign(n int) int {
+	if n < 0 {
+		return -1
+	}
+	return 1
 }
 
 // ---------- ações na mensagem selecionada ----------
@@ -801,6 +887,9 @@ func (m *model) startEdit() tea.Cmd {
 	msg, ok := m.selectedMsg()
 	switch {
 	case !ok:
+		return nil
+	case isLocal(msg):
+		m.setFlash("ainda não saiu: alt+j volta para o campo")
 		return nil
 	case !msg.FromMe || msg.Kind != "text":
 		m.setFlash("só dá para editar mensagem de texto sua")

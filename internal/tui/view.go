@@ -26,6 +26,8 @@ type geometry struct {
 	fieldW              int // largura do texto na caixa de escrita
 	stickerBtnX         int // botões dentro da caixa de escrita
 	clipBtnX            int
+	micBtnX             int
+	btnsW               int // largura dos botões, com os espaços antes de cada um
 	footerY             int
 }
 
@@ -50,10 +52,14 @@ func (m *model) geom() geometry {
 
 	g.inputH = m.input.Height() + 2
 	g.inputY = g.footerY - g.inputH
-	// Caixa: borda+espaço, "❯ ", texto, "  󰞅  󰏢", espaço+borda.
-	g.fieldW = max(10, g.chatW-12)
+	// Caixa: borda+espaço, "❯ ", texto, botões (figurinha, clipe e microfone;
+	// os ícones em texto são mais largos), espaço+borda.
+	stickW, clipW := ansi.StringWidth(icons.sticker), ansi.StringWidth(icons.attach)
+	g.btnsW = 2 + stickW + 2 + clipW + 2 + ansi.StringWidth(icons.mic)
+	g.fieldW = max(10, g.chatW-6-g.btnsW)
 	g.stickerBtnX = g.chatX + 2 + 2 + g.fieldW + 2
-	g.clipBtnX = g.stickerBtnX + 3
+	g.clipBtnX = g.stickerBtnX + stickW + 2
+	g.micBtnX = g.clipBtnX + clipW + 2
 	g.extraH = m.extraHeight()
 	g.extraY = g.inputY - g.extraH
 	g.headerH = headerH
@@ -144,15 +150,20 @@ func (m *model) View() tea.View {
 	}
 	g := m.geom()
 
-	left := m.viewList(g)
+	var left string
+	if m.stories != nil {
+		left = m.viewStatusList(g)
+	} else {
+		left = m.viewList(g)
+	}
 	divider := paint(strings.TrimSuffix(strings.Repeat(fg(cDivider).Render("│")+"\n", g.footerY), "\n"), cBgList, 1)
 	var right string
-	if m.meOpen {
+	if m.stories != nil {
+		right = m.viewStatus(g)
+	} else if m.meOpen {
 		right = m.viewMe(g)
 	} else if m.chans != nil {
 		right = m.viewChannelDir(g)
-	} else if m.stories != nil {
-		right = m.viewStatus(g)
 	} else if m.galleryShown() {
 		right = m.viewGallery(g)
 	} else if m.active == "" {
@@ -180,30 +191,38 @@ func (m *model) View() tea.View {
 		screen = lipgloss.NewCompositor(lipgloss.NewLayer(screen),
 			lipgloss.NewLayer(pop).X(4).Y(y).Z(1)).Render()
 	}
-	if m.qrView != "" {
+	if m.qrView != "" && m.stories == nil {
 		pop := m.qrView
 		screen = lipgloss.NewCompositor(lipgloss.NewLayer(screen),
 			lipgloss.NewLayer(pop).X(max(0, (m.w-lipgloss.Width(pop))/2)).Y(max(0, (m.h-lipgloss.Height(pop))/2)).Z(2)).Render()
 	}
-	if m.msgInfo != nil {
+	if m.msgInfo != nil && m.stories == nil {
 		pop := m.viewMsgInfo()
 		screen = lipgloss.NewCompositor(lipgloss.NewLayer(screen),
 			lipgloss.NewLayer(pop).X(g.listW+6).Y(m.popupY(g, lipgloss.Height(pop))).Z(1)).Render()
 	}
-	if m.form != nil && (m.active == "" || m.meOpen || m.stories != nil || m.chans != nil || m.galleryShown()) {
-		pop := m.viewMeForm(g.chatW - 4)
+	if m.form != nil && m.formFloats() {
+		// Painel estreito: o formulário avança sobre a lista, sem sair da tela.
+		pop := m.viewMeForm(m.floatW())
 		screen = lipgloss.NewCompositor(lipgloss.NewLayer(screen),
-			lipgloss.NewLayer(pop).X(g.listW+3).Y(max(1, g.footerY-lipgloss.Height(pop)-1)).Z(1)).Render()
+			lipgloss.NewLayer(pop).X(max(0, min(g.listW+3, m.w-lipgloss.Width(pop)))).Y(max(1, g.footerY-lipgloss.Height(pop)-1)).Z(1)).Render()
 	}
 	if m.popup != nil {
 		pop := m.viewPopup()
+		x, y := g.listW+6, m.popupY(g, lipgloss.Height(pop))
+		if m.stories != nil {
+			y = max(1, min(4, m.h-lipgloss.Height(pop)-2)) // a conversa por baixo não decide
+		}
+		x = max(0, min(x, m.w-lipgloss.Width(pop))) // tela estreita: não sai da borda
 		screen = lipgloss.NewCompositor(lipgloss.NewLayer(screen),
-			lipgloss.NewLayer(pop).X(g.listW+6).Y(m.popupY(g, lipgloss.Height(pop))).Z(1)).Render()
+			lipgloss.NewLayer(pop).X(x).Y(y).Z(1)).Render()
 	}
 	v.SetContent(screen)
 
 	// Cursor real do terminal no campo em uso.
 	switch {
+	case m.stories != nil:
+		// seção Status: sem cursor
 	case m.searching:
 		if c := m.search.Cursor(); c != nil {
 			c.Position.X += 6 // margem, borda, espaço, lupa, dois espaços
@@ -212,7 +231,7 @@ func (m *model) View() tea.View {
 		}
 	case m.meOpen && m.form == nil:
 		// tela Eu: sem cursor
-	case m.active != "":
+	case m.active != "" && m.cantWrite() == "":
 		if c := m.input.Cursor(); c != nil {
 			c.Position.X += g.chatX + 4 // borda, espaço e prompt
 			c.Position.Y += g.inputY + 1
@@ -221,6 +240,14 @@ func (m *model) View() tea.View {
 	}
 	return v
 }
+
+// formFloats: sem o rodapé da conversa na tela, o formulário flutua.
+func (m *model) formFloats() bool {
+	return m.active == "" || m.meOpen || m.stories != nil || m.chans != nil || m.galleryShown()
+}
+
+// floatW é a largura do formulário que flutua.
+func (m *model) floatW() int { return max(m.geom0chatW()-4, min(60, m.w-2)) }
 
 func (m *model) title() string {
 	n := m.tabCount(tabUnread)
@@ -236,21 +263,11 @@ func (m *model) viewList(g geometry) string {
 	w := g.listW
 	var rows []string
 
-	// Título em 2 linhas: sua foto, "zapterm" e seu nome (ou "← Arquivadas")
+	// Título em 2 linhas: sua foto, seu nome e as seções (ou "← Arquivadas")
 	if m.archived {
 		rows = append(rows, paint("  "+sText.Render(icons.back)+"  "+sBold.Render("Arquivadas"), cBgList, w), blank(cBgList, w, 1))
 	} else {
-		name := m.myName
-		if name == "" {
-			name = "conectando…"
-		}
-		// Seu nome em destaque; o nome do app, discreto, embaixo.
-		text := sBold.Render(ansi.Truncate(name, w-10, "…")) + "\n" + sText2.Render("zapterm")
-		av := strings.TrimSuffix(strings.Repeat(strings.Repeat(" ", avatarSmallCols)+"\n", avatarSmallRows), "\n")
-		if m.me != "" {
-			av = m.smallAvatar(m.me, m.myName)
-		}
-		rows = append(rows, paint(lipgloss.JoinHorizontal(lipgloss.Top, "  ", av, "  ", text), cBgList, w))
+		rows = append(rows, m.viewTitle(w))
 	}
 
 	// Busca: caixa com borda arredondada, como a de escrita.
@@ -286,7 +303,11 @@ func (m *model) viewList(g geometry) string {
 		}
 		rows = append(rows, paint("  "+strings.Join(tabs, "  "), cBgList, w))
 	}
-	rows = append(rows, blank(cBgList, w, 1))
+	if m.searchQuery() != "" && m.offset < len(m.list) && m.isContactEntry(m.list[m.offset]) {
+		rows = append(rows, paint("  "+sText2.Render("Contatos"), cBgList, w)) // a seção passa do topo
+	} else {
+		rows = append(rows, blank(cBgList, w, 1))
+	}
 
 	// Linha "Arquivadas"
 	if g.archRowY >= 0 {
@@ -304,7 +325,12 @@ func (m *model) viewList(g geometry) string {
 	for i := m.offset; i < min(len(m.list), m.offset+g.listRows); i++ {
 		c := m.list[i]
 		sel := i == m.cursor && (m.focus == paneList || c.JID == m.active)
-		rows = append(rows, renderChatItem(c, w, sel, m.bigAvatar(c.JID, c.Name), m.typingText(c.JID, false), m.draftText(c.JID)))
+		pend, bad := m.outPending(c.JID)
+		item := renderChatItem(c, w, sel, m.bigAvatar(c.JID, c.Name), m.typingText(c.JID, false), m.draftText(c.JID), pend, bad)
+		if i+1 < len(m.list) && m.contactsHead(i+1) {
+			item = withSection(item, "Contatos", w)
+		}
+		rows = append(rows, item)
 	}
 	if len(m.list) == 0 {
 		msg := "Nenhuma conversa aqui"
@@ -314,6 +340,25 @@ func (m *model) viewList(g geometry) string {
 		rows = append(rows, paint("  "+sText2.Render(msg), cBgList, w))
 	}
 	return fitHeight(strings.Join(rows, "\n"), cBgList, w, g.footerY)
+}
+
+// withSection escreve o nome da próxima seção no divisor do item.
+func withSection(item, name string, w int) string {
+	lines := strings.Split(item, "\n")
+	last := len(lines) - 1
+	lead := ansi.Truncate(lines[last], 1+avatarCols+2, "")
+	label := "── " + sText2.Render(name) + " "
+	rest := strings.Repeat("─", max(0, w-1-avatarCols-3-lipgloss.Width(label)))
+	lines[last] = paint(lead+"\x1b[m"+fg(cDivider).Render(label)+fg(cDivider).Render(rest), cBgList, w)
+	return strings.Join(lines, "\n")
+}
+
+func upperFirst(s string) string {
+	r := []rune(s)
+	if len(r) == 0 {
+		return s
+	}
+	return strings.ToUpper(string(r[:1])) + string(r[1:])
 }
 
 // chipLabels devolve os rótulos das pílulas e onde cada uma começa.
@@ -472,7 +517,7 @@ func (m *model) viewExtra(g geometry) string {
 		if r.cur == nil {
 			state, hint = sText2.Render(icons.pause+" pausada"), "p continua"
 		}
-		line := "  " + state + " " + sText.Render(fmtDur(r.seconds())) + "   " +
+		line := "  " + state + " " + sText.Render(fmtDur(r.seconds())) + recDest(r.recTo) + "   " +
 			sText2.Render(hint+" · enter envia · espaço para e ouve · esc descarta")
 		return fitHeight("\n"+line, cDefault, w, g.extraH)
 	}
@@ -484,7 +529,7 @@ func (m *model) viewExtra(g geometry) string {
 				state = icons.play + " " + fmtDur(int(p.pos)) + " / " + fmtDur(rv.seconds)
 			}
 		}
-		line := "  " + sGreen.Render(icons.audio+" áudio gravado") + " " + sText.Render(fmtDur(rv.seconds)) + "   " +
+		line := "  " + sGreen.Render(icons.audio+" áudio gravado") + " " + sText.Render(fmtDur(rv.seconds)) + recDest(rv.recTo) + "   " +
 			sText.Render(state) + "   " + sText2.Render("espaço ouve · enter envia · esc descarta")
 		return fitHeight("\n"+line, cDefault, w, g.extraH)
 	}
@@ -536,11 +581,31 @@ func (m *model) viewExtra(g geometry) string {
 	return fitHeight(paint("\n"+row, cDefault, w), cDefault, w, g.extraH)
 }
 
+// recDest: para quem a gravação vai.
+func recDest(to recTo) string {
+	s := sText2.Render(" para ") + sText.Bold(true).Render(ansi.Truncate(oneLine(to.name), 24, "…"))
+	if to.reply != nil {
+		s += sText2.Render(" (resposta)")
+	}
+	return s
+}
+
 // viewInput desenha a caixa de escrita no estilo do Claude Code: borda
 // arredondada, prompt "❯" e o fundo do terminal. A borda ganha a cor de
 // acento quando há texto, resposta ou anexo em andamento.
 func (m *model) viewInput(g geometry) string {
 	fieldW := g.fieldW
+	if reason := m.cantWrite(); reason != "" {
+		// Grupo só de admins: a caixa explica em vez de aceitar texto.
+		lines := make([]string, max(1, m.input.Height()))
+		for i := range lines {
+			lines[i] = strings.Repeat(" ", fieldW+2+g.btnsW)
+		}
+		t := ansi.Truncate(upperFirst(reason), fieldW+2+g.btnsW, "…")
+		lines[0] = sText2.Italic(true).Render(t) + strings.Repeat(" ", max(0, fieldW+2+g.btnsW-ansi.StringWidth(t)))
+		return lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).BorderForeground(cDivider).Padding(0, 1).
+			Render(strings.Join(lines, "\n"))
+	}
 	lines := strings.Split(m.input.View(), "\n")
 	for i, l := range lines {
 		prefix := "  "
@@ -551,8 +616,8 @@ func (m *model) viewInput(g geometry) string {
 			}
 		}
 		l = ansi.Truncate(l, fieldW, "")
-		// Figurinha e clipe à direita, na última linha (clicáveis).
-		buttons := "      "
+		// Figurinha, clipe e microfone à direita, na última linha (clicáveis).
+		buttons := strings.Repeat(" ", g.btnsW)
 		if i == len(lines)-1 {
 			st, cl := sText2, sText2
 			if m.picking {
@@ -561,7 +626,12 @@ func (m *model) viewInput(g geometry) string {
 			if m.attach != nil && !m.attach.image {
 				cl = sGreen
 			}
-			buttons = "  " + st.Render(icons.sticker) + "  " + cl.Render(icons.attach)
+			buttons = "  " + st.Render(icons.sticker) + "  " + cl.Render(icons.attach) + "  "
+			if m.rec != nil || m.recReview != nil {
+				buttons += sGreen.Render(icons.send) // gravado: clicar envia
+			} else {
+				buttons += sText2.Render(icons.mic)
+			}
 		}
 		lines[i] = prefix + l + strings.Repeat(" ", max(0, fieldW-ansi.StringWidth(l))) + buttons
 	}
@@ -579,6 +649,8 @@ func (m *model) viewInput(g geometry) string {
 func (m *model) viewFooter() string {
 	var help string
 	switch {
+	case m.stories != nil:
+		help = m.statusFooter()
 	case m.searching && m.pickingContact:
 		help = "mandar contato: digite para filtrar · enter manda · esc cancela"
 	case m.searching && m.forwarding != nil:
@@ -607,6 +679,9 @@ func (m *model) viewFooter() string {
 		help = "↑/↓ mensagem · alt+. menu · " + keyFor("reply") + " responder · " + keyFor("react") + " reagir · " + keyFor("open") + " abrir · " + keyFor("copy") + " copiar · " + keyFor("edit") + " editar · " + keyFor("delete") + " apagar · " + keyFor("forward") + " encaminhar · " + strings.ToUpper(keyFor("help")) + " ajuda"
 	}
 	left := sText2.Render(help)
+	if m.note != "" {
+		left = fg(cDanger).Bold(true).Render("⚠ " + m.note)
+	}
 	if m.flash != "" && time.Since(m.flashAt) < 6*time.Second {
 		left = fg(cDanger).Render(m.flash)
 	}
@@ -743,10 +818,11 @@ func (m *model) viewHelp() string {
 	}{
 		{"Navegar", [][2]string{
 			{"↑ ↓", "chats na lista, ou mensagens na conversa"}, {"tab", "troca entre lista e conversa"},
-			{"pgup pgdn", "rolar a conversa"}, {keyFor("search"), "pesquisar conversa"},
+			{"pgup pgdn", "rolar a conversa"}, {keyFor("search"), "pesquisar conversa, contato da agenda ou texto"},
 			{"ctrl+f", "procurar nesta conversa (enter/↑ mais antigo, ↓ mais novo)"},
 			{"tipo: data:", "filtros da busca: tipo:pdf, tipo:foto, data:12/10, antes:/depois:, data:hoje"},
-			{keyFor("status"), "status: ver (←/→), responder (r) e publicar um de texto (n)"},
+			{keyFor("status"), "seção Status (ou clique no título): ↑/↓ pessoa, ←/→ status, r responde, n texto, f foto/vídeo"},
+			{"v  alt+d", "no seu status: quem viu / apagar para todos"},
 			{"alt+g", "central de mídia: fotos, vídeos, docs, links e áudios de todas as conversas"},
 			{"alt+↑ alt+↓", "conversa de cima / de baixo"}, {"alt+n", "próxima conversa com não lidas"},
 			{"alt+1…6", "filtros (Tudo, Não lidas, Grupos, Canais, ★ favoritas, ☰ listas do celular)"}, {keyFor("archived"), "arquivadas"},
@@ -755,13 +831,13 @@ func (m *model) viewHelp() string {
 		{"Escrever", [][2]string{
 			{"enter", "envia"}, {"shift+enter", "nova linha"}, {keyFor("paste"), "cola print (ou texto)"},
 			{keyFor("attach"), "anexar (ou / no campo): foto, arquivo, figurinha, enquete, evento, contato"}, {keyFor("stickers"), "figurinhas (tab: favoritas/recentes)"},
-			{keyFor("record"), "gravar mensagem de voz (espaço para e ouve antes de enviar)"},
+			{keyFor("record"), "gravar mensagem de voz, ou clique no microfone (espaço para e ouve antes de enviar)"},
 			{"alt+v", "velocidade do áudio (1×, 1,5×, 2×)"}, {"←/→", "áudio tocando, campo vazio: volta/avança 5 s"},
 			{"alt+x", "para o áudio"},
 		}},
 		{"Chat", [][2]string{
 			{keyFor("profile"), "perfil do contato ou grupo: foto, recado, participantes, mídia (ou clique no cabeçalho)"},
-			{keyFor("me"), "Eu: sua foto, nome, recado, privacidade, novo grupo/canal e desconectar (ou clique na sua foto no topo)"},
+			{keyFor("me"), "Eu: sua foto (trocar, tirar), nome, recado, privacidade, novo grupo/canal e desconectar (ou clique na sua foto no topo)"},
 			{"alt+e no perfil", "administrar o grupo: nome, descrição, foto, adicionar, permissões, pedidos"},
 			{keyFor("chat_menu"), "menu do chat: fixar, arquivar, silenciar, marcar como lida (ou botão direito na lista)"},
 		}},
@@ -774,6 +850,8 @@ func (m *model) viewHelp() string {
 			{"alt+. ou botão direito", "menu da mensagem (responder em privado, abrir, copiar…)"},
 			{"alt+s", "favoritar a mensagem (★); alt+5 lista as favoritas"},
 			{"alt+p", "ir para a mensagem fixada (fixar: menu da mensagem)"}, {keyFor("forward"), "encaminhar (enter marca até 5 conversas, alt+w envia)"},
+			{"enter", "com o campo vazio, numa mensagem não enviada: tenta de novo"},
+			{"alt+j  alt+k", "mensagem não enviada: volta para o campo / descarta"},
 			{"shift+↑ shift+↓", "selecionar várias (alt+c copia, alt+w encaminha, alt+d apaga)"},
 		}},
 	}

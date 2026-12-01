@@ -55,6 +55,29 @@ type Daemon struct {
 	avatars        *avatars
 	desk           *desktop // servidor de notificações (D-Bus); nil sem sessão gráfica
 	cfg            config.Config
+
+	// Trocam a rede nos testes; nil = o whatsmeow.
+	sendFn     func(context.Context, types.JID, *waE2E.Message) (whatsmeow.SendResponse, error)
+	uploadFn   func(context.Context, []byte, whatsmeow.MediaType) (whatsmeow.UploadResponse, error)
+	audienceFn func(context.Context) ([]types.StatusPrivacy, error)
+	photoFn    func(context.Context, types.JID, []byte) (string, error)
+	showFn     func(chat, title, body, icon string, replaces uint32, extra ...string) (uint32, error)
+
+	groupInfoFn func(context.Context, types.JID) (*types.GroupInfo, error)
+	decReactFn  func(context.Context, *events.Message) (*waE2E.ReactionMessage, error)
+	decSecretFn func(context.Context, *events.Message) (*waE2E.Message, error)
+
+	flying flights // envios em andamento, pelo ID (once.go)
+
+	changeMu  sync.Mutex                  // mudanças recebidas (authorize.go)
+	adminWait map[string][]waitingRemoval // remoções à espera de saber quem é admin
+
+	namesMu      sync.Mutex
+	namesPending map[types.JID]bool // nomes a avisar (junta as rajadas)
+	namesTimer   *time.Timer
+
+	statusMu    sync.Mutex
+	statusTimer *time.Timer // EvStatuses esperando juntar a rajada
 }
 
 // Run sobe o daemon e só volta quando ctx for cancelado ou algo fatal ocorrer.
@@ -104,7 +127,8 @@ func Run(ctx context.Context, opt Options) error {
 	if pairingMode {
 		state = "pairing"
 	}
-	d := &Daemon{log: log, st: st, status: ipc.Status{State: state}, notif: newNotifier(), avatars: newAvatars()}
+	d := &Daemon{log: log, st: st, status: ipc.Status{State: state}, notif: newNotifier()}
+	d.avatars = newAvatars(waPhotos{d})
 	cfg, cfgErr := config.Load()
 	if cfgErr != nil {
 		log.Warn("config", "err", cfgErr) // vale o que deu para ler; o resto, padrão
@@ -115,6 +139,8 @@ func Run(ctx context.Context, opt Options) error {
 	d.cli.AddEventHandler(d.onEvent)
 	if device.ID != nil {
 		d.claimOwner(device.ID.User)
+		// A TUI precisa saber a conta (rascunhos, outbox) mesmo sem rede.
+		d.status.Me, d.status.Name = device.ID.ToNonAD().String(), device.PushName
 	}
 
 	// O socket sobe antes de conectar: assim a TUI já lista o que está no
@@ -145,6 +171,11 @@ func Run(ctx context.Context, opt Options) error {
 	} else if n > 0 {
 		log.Info("cache de mídia limpo", "arquivos", n)
 	}
+	if n, err := pruneAvatars(time.Now()); err != nil {
+		log.Warn("limpando fotos de perfil", "err", err)
+	} else if n > 0 {
+		log.Info("fotos de perfil antigas apagadas", "arquivos", n)
+	}
 
 	switch {
 	case pairingMode:
@@ -162,6 +193,9 @@ func Run(ctx context.Context, opt Options) error {
 		}
 	}
 	defer d.cli.Disconnect()
+	if d.paired() {
+		go d.resumeChanges(ctx)
+	}
 	go d.purgeLoop(ctx)
 
 	<-ctx.Done()
@@ -214,6 +248,9 @@ func (d *Daemon) setStatus(state string) {
 	if state != "pairing" {
 		d.status.Pair = nil
 	}
+	if state == "online" {
+		d.status.Note = ""
+	}
 	if id := d.cli.Store.ID; id != nil {
 		d.status.Me = id.ToNonAD().String()
 		d.status.Name = d.cli.Store.PushName
@@ -255,20 +292,37 @@ func (d *Daemon) onEvent(evt any) {
 		d.onMessage(ctx, e, true)
 	case *events.HistorySync:
 		d.onHistory(ctx, e)
+	case *events.UndecryptableMessage:
+		d.onUndecryptable(ctx, e)
 	case *events.GroupInfo:
-		if e.Ephemeral != nil {
-			secs := 0
-			if e.Ephemeral.IsEphemeral {
-				secs = int(e.Ephemeral.DisappearingTimer)
-			}
-			d.setChatEphemeral(e.JID.String(), secs)
-		}
-		if e.Name != nil {
-			jid := e.JID.String()
-			if err := d.st.SetChatName(jid, e.Name.Name); err == nil {
-				d.pushChat(jid)
-			}
-		}
+		d.onGroupInfo(ctx, e)
+	case *events.JoinedGroup:
+		d.onJoinedGroup(ctx, e)
+	case *events.NewsletterJoin:
+		d.onNewsletterJoin(e)
+	case *events.NewsletterLeave:
+		d.onNewsletterLeave(e)
+	case *events.NewsletterMuteChange:
+		d.onNewsletterMute(e)
+	case *events.Contact:
+		d.nameChanged(ctx, e.JID)
+	case *events.PushName:
+		d.nameChanged(ctx, e.JID, e.JIDAlt)
+	case *events.BusinessName:
+		d.nameChanged(ctx, e.JID)
+	case *events.PushNameSetting:
+		d.onPushNameSetting(e)
+	case *events.PrivacySettings:
+		d.srv.Broadcast(ipc.EvMe, nil)
+	case *events.TemporaryBan:
+		d.log.Error("número bloqueado por um tempo", "code", e.Code, "expira", e.Expire)
+		d.setNote(banNote(e))
+	case *events.ClientOutdated:
+		d.log.Error("o WhatsApp recusou esta versão")
+		d.setNote(outdatedNote)
+	case *events.Picture:
+		d.onPicture(ctx, e)
+		d.groupPhotoLine(ctx, e)
 	case *events.Archive:
 		// O whatsmeow já gravou no ChatSettings; só avisa as TUIs.
 		d.pushChat(d.normalize(ctx, e.JID).String())
@@ -304,6 +358,8 @@ func (d *Daemon) onEvent(evt any) {
 		}
 	case *events.ClearChat:
 		d.onClearChat(ctx, e)
+	case *events.UserStatusMute:
+		d.onStatusMute(ctx, e)
 	case *events.Star:
 		d.onStar(ctx, e)
 	case *events.DeleteForMe:
@@ -322,18 +378,22 @@ func (d *Daemon) onEvent(evt any) {
 }
 
 func (d *Daemon) onMessage(ctx context.Context, e *events.Message, live bool) {
-	isStatus := e.Info.Chat == types.StatusBroadcastJID
-	if d.onEphemeralSetting(ctx, e) || d.onPollVote(ctx, e) || d.onEventResponse(ctx, e) || d.onPinMessage(ctx, e) || d.onKeepInChat(ctx, e) {
+	isStatus := isStatusJID(e.Info.Chat)
+	unwrapEvent(e)
+	chat := d.normalize(ctx, e.Info.Chat)
+	if d.onEphemeralSetting(ctx, e) || d.onPollVote(ctx, e) || d.onEventResponse(ctx, e) || d.onPinMessage(ctx, e) ||
+		d.onKeepInChat(ctx, e) || d.onChange(ctx, e, live) { // edição, remoção ou reação: muda outra mensagem
+		d.dropPending(chat.String(), e.Info.ID)
 		return
-	}
-	if d.onChange(ctx, e, live) {
-		return // edição, remoção ou reação: muda outra mensagem
 	}
 	kind, text := describe(e.Message)
+	if e.Message.GetCallLogMesssage() != nil && chat.Server != types.GroupServer {
+		kind = "" // conversa individual: a linha sai dos eventos da chamada
+	}
 	if kind == "" {
+		d.dropPending(chat.String(), e.Info.ID)
 		return
 	}
-	chat := d.normalize(ctx, e.Info.Chat)
 	sender := d.normalize(ctx, e.Info.Sender)
 	m := ipc.Message{
 		ID:         e.Info.ID,
@@ -368,15 +428,39 @@ func (d *Daemon) onMessage(ctx context.Context, e *events.Message, live bool) {
 		m.SenderName = "você"
 	}
 	isGroup := chat.Server == types.GroupServer
+	if from := e.Info.Chat.ToNonAD(); from != chat {
+		d.dropPending(from.String(), m.ID) // a linha ficou pelo LID, antes de o número ser conhecido
+	}
+	if !isStatus && d.fillPending(ctx, m, raw) {
+		return // era esperada: já contou e notificou
+	}
 	isNew, err := d.st.SaveMessage(m, raw, isGroup, live && !m.FromMe)
 	if err != nil {
 		d.log.Error("gravando mensagem", "err", err)
 		return
 	}
+	if !isNew && historyEdit(e) {
+		// Edição vinda do histórico (do seu celular): o whatsmeow a entrega
+		// como mensagem com o ID do alvo.
+		d.changeMu.Lock()
+		if now, oldRaw, err := d.st.Message(m.Chat, m.ID); err == nil && !ownLine(now) {
+			d.applyEdit(now, oldRaw, e.Message, e.Info.Timestamp, live)
+		}
+		d.changeMu.Unlock()
+	}
+	if isNew && d.applyPending(ctx, m.Chat, m.ID) {
+		// Já tinha sido editada ou apagada antes de chegar.
+		if now, nowRaw, err := d.st.Message(m.Chat, m.ID); err == nil {
+			now.SenderName, m, raw = m.SenderName, now, nowRaw
+		}
+	}
 	if e.Info.ServerID != 0 {
 		_ = d.st.SetServerID(m.Chat, m.ID, int(e.Info.ServerID)) // canal: reagir e marcar visto
 	}
 	if isStatus {
+		if live && isNew {
+			d.pushStatuses()
+		}
 		return // status: sem notificação nem lista; a tela de status lê do banco
 	}
 	if !live || !isNew {
@@ -388,7 +472,9 @@ func (d *Daemon) onMessage(ctx context.Context, e *events.Message, live bool) {
 		d.setChatEphemeral(m.Chat, secs)
 	}
 	m.HasRaw = len(raw) > 0
-	m.MentionsMe = d.mentionsMe(e.Message)
+	if m.Kind != "revoked" {
+		m.MentionsMe = d.mentionsMe(e.Message)
+	}
 	one := []ipc.Message{m}
 	d.fillSenders(ctx, one)
 	d.fillMentions(ctx, one)
@@ -399,9 +485,16 @@ func (d *Daemon) onMessage(ctx context.Context, e *events.Message, live bool) {
 	d.srv.Broadcast(ipc.EvMessage, m)
 	d.ensureName(chat)
 	c := d.pushChat(m.Chat)
-	if !m.FromMe {
+	if !m.FromMe && m.Kind != "revoked" {
 		go d.notify(m, chat, c.Name)
 	}
+}
+
+// historyEdit: a mensagem do histórico é uma edição (ParseWebMessage troca o
+// ID pelo do alvo e deixa só o conteúdo).
+func historyEdit(e *events.Message) bool {
+	return e.SourceWebMsg != nil &&
+		unwrapContent(e.SourceWebMsg.GetMessage()).GetProtocolMessage().GetType() == waE2E.ProtocolMessage_MESSAGE_EDIT
 }
 
 func (d *Daemon) onHistory(ctx context.Context, e *events.HistorySync) {
@@ -471,14 +564,17 @@ func (d *Daemon) onHistory(ctx context.Context, e *events.HistorySync) {
 	d.scheduleUnreadPush()
 }
 
-// pushChat avisa as TUIs de que um chat mudou.
+// pushChat avisa as TUIs de que um chat mudou, se ele aparece na lista (o
+// trancado, o vazio e os status não), e o devolve a quem chamou.
 func (d *Daemon) pushChat(jid string) ipc.Chat {
 	c, err := d.st.Chat(jid)
 	if err != nil {
 		return ipc.Chat{JID: jid, Name: jid}
 	}
 	d.decorate(context.Background(), &c)
-	d.srv.Broadcast(ipc.EvChat, c)
+	if d.st.Listable(jid) {
+		d.srv.Broadcast(ipc.EvChat, c)
+	}
 	d.scheduleUnreadPush()
 	return c
 }
@@ -492,6 +588,9 @@ func (d *Daemon) normalize(ctx context.Context, jid types.JID) types.JID {
 	jid = jid.ToNonAD()
 	if jid.Server != types.HiddenUserServer {
 		return jid
+	}
+	if id := d.cli.Store.ID; id != nil && d.cli.Store.LID.User != "" && jid.User == d.cli.Store.LID.User {
+		return id.ToNonAD() // o seu próprio LID nem sempre está no mapa
 	}
 	if pn, err := d.cli.Store.LIDs.GetPNForLID(ctx, jid); err == nil && !pn.IsEmpty() {
 		return pn.ToNonAD()
@@ -539,22 +638,22 @@ func (d *Daemon) fillSenders(ctx context.Context, msgs []ipc.Message) {
 		m := &msgs[i]
 		if m.FromMe {
 			m.SenderName = "você"
-			continue
-		}
-		name, ok := cache[m.Sender]
-		if !ok {
-			if jid, err := types.ParseJID(m.Sender); err == nil {
-				name = d.knownName(ctx, jid)
+		} else {
+			name, ok := cache[m.Sender]
+			if !ok {
+				if jid, err := types.ParseJID(m.Sender); err == nil {
+					name = d.knownName(ctx, jid)
+				}
+				cache[m.Sender] = name
 			}
-			cache[m.Sender] = name
-		}
-		if name != "" {
-			m.SenderName = name
+			if name != "" {
+				m.SenderName = name
+			}
 		}
 		if q := m.Quote; q != nil {
 			q.SenderName = d.senderLabel(ctx, q.Sender, cache)
 		}
-		if m.Kind != "text" && m.Kind != "other" {
+		if m.Kind != "text" && m.Kind != "other" && m.Kind != "revoked" {
 			m.Media = cachedMedia(m.ID)
 		}
 	}
@@ -636,10 +735,17 @@ func (d *Daemon) chatSettings(ctx context.Context, jid types.JID) types.LocalCha
 }
 
 func (d *Daemon) fillName(ctx context.Context, c *ipc.Chat) {
+	jid, err := types.ParseJID(c.JID)
+	if err == nil && (jid.Server == types.DefaultUserServer || jid.Server == types.HiddenUserServer) {
+		// Pessoa: o nome da agenda vale mais que o gravado no pareamento, que
+		// não acompanha quando você renomeia o contato.
+		if n := d.knownName(ctx, jid); n != "" && (c.Name == "" || !strings.HasPrefix(n, "~")) {
+			c.Name = n
+		}
+	}
 	if c.Name != "" {
 		return
 	}
-	jid, err := types.ParseJID(c.JID)
 	if err != nil {
 		c.Name = c.JID
 		return
@@ -723,6 +829,12 @@ func (d *Daemon) handle(conn uint64, req ipc.Request) (res any, err error) {
 		data, _, err := d.handleUnpaired(ctx, req)
 		return data, err
 	}
+	if !statusOpAllowed(req) {
+		return nil, errStatusSend
+	}
+	if err := d.lineOpAllowed(req); err != nil {
+		return nil, err
+	}
 	switch req.Op {
 	case ipc.OpPairPhone:
 		return nil, errors.New("este computador já está conectado")
@@ -749,14 +861,20 @@ func (d *Daemon) handle(conn uint64, req ipc.Request) (res any, err error) {
 		return d.profile(pctx, req.Chat)
 	case ipc.OpPollVote:
 		return nil, d.pollVote(ctx, req.Chat, req.Msg, req.Options)
+	case ipc.OpSentCheck:
+		return d.sentCheck(req.Chat, req.Options)
 	case ipc.OpMsgInfo:
 		return d.msgInfo(ctx, req.Chat, req.Msg)
 	case ipc.OpSendAlbum:
 		actx, acancel := context.WithTimeout(context.Background(), 15*time.Minute)
 		defer acancel()
-		return d.sendAlbum(actx, req.Chat, req.Paths, req.Text, req.ReplyTo, parseSendOpts(req.Options))
+		return d.once(actx, req.Chat, req.MsgID, func(ctx context.Context) (any, error) {
+			return d.sendAlbum(ctx, req.Chat, req.Paths, req.MsgIDs, req.Text, req.ReplyTo, parseSendOpts(req.Options))
+		})
 	case ipc.OpSendPoll:
-		return d.sendPoll(ctx, req.Chat, req.Text, req.Options, req.Seconds == 1)
+		return d.once(ctx, req.Chat, req.MsgID, func(ctx context.Context) (any, error) {
+			return d.sendPoll(ctx, req.Chat, req.Text, req.Options, req.Seconds == 1)
+		})
 	case ipc.OpSendEvent:
 		desc, place := "", ""
 		if len(req.Options) > 0 {
@@ -765,11 +883,19 @@ func (d *Daemon) handle(conn uint64, req ipc.Request) (res any, err error) {
 		if len(req.Options) > 1 {
 			place = req.Options[1]
 		}
-		return d.sendEvent(ctx, req.Chat, req.Text, req.Before, desc, place)
+		return d.once(ctx, req.Chat, req.MsgID, func(ctx context.Context) (any, error) {
+			return d.sendEvent(ctx, req.Chat, req.Text, req.Before, desc, place)
+		})
 	case ipc.OpSendContact:
-		return d.sendContact(ctx, req.Chat, req.Msg, req.Text)
+		return d.once(ctx, req.Chat, req.MsgID, func(ctx context.Context) (any, error) {
+			return d.sendContact(ctx, req.Chat, req.Msg, req.Text)
+		})
 	case ipc.OpAmAdmin:
 		return d.amAdmin(ctx, req.Chat)
+	case ipc.OpGroupState:
+		return d.groupState(ctx, req.Chat)
+	case ipc.OpContacts:
+		return d.contacts(ctx)
 	case ipc.OpGroupByLink:
 		return d.groupByLink(ctx, req.Text)
 	case ipc.OpJoinLink:
@@ -820,7 +946,13 @@ func (d *Daemon) handle(conn uint64, req ipc.Request) (res any, err error) {
 	case ipc.OpViewStatus:
 		return nil, d.viewStatus(ctx, req.Chat, req.Options)
 	case ipc.OpPostStatus:
-		return nil, d.postStatus(ctx, req.Text)
+		pctx, pcancel := context.WithTimeout(context.Background(), 10*time.Minute) // vídeo grande demora a subir
+		defer pcancel()
+		return nil, d.postStatus(pctx, req.Text, req.Path)
+	case ipc.OpAudience:
+		return d.audience(ctx)
+	case ipc.OpDelStatus:
+		return nil, d.deleteStatus(ctx, req.Msg)
 	case ipc.OpEventRSVP:
 		return nil, d.eventRSVP(ctx, req.Chat, req.Msg, req.Text)
 	case ipc.OpSubGroups:
@@ -857,7 +989,9 @@ func (d *Daemon) handle(conn uint64, req ipc.Request) (res any, err error) {
 		d.fillTranscripts(msgs)
 		return msgs, nil
 	case ipc.OpSend:
-		return d.send(ctx, req.Chat, req.Text, req.ReplyTo, req.Mentions)
+		return d.once(ctx, req.Chat, req.MsgID, func(ctx context.Context) (any, error) {
+			return d.send(ctx, req.Chat, req.Text, req.ReplyTo, req.Mentions)
+		})
 	case ipc.OpCheckNumber:
 		return d.checkNumber(ctx, req.Text)
 	case ipc.OpChatAction:
@@ -889,7 +1023,9 @@ func (d *Daemon) handle(conn uint64, req ipc.Request) (res any, err error) {
 	case ipc.OpSendSticker:
 		sctx, scancel := context.WithTimeout(context.Background(), 2*time.Minute)
 		defer scancel()
-		return d.sendSticker(sctx, req.Chat, req.SrcChat, req.Msg, req.ReplyTo)
+		return d.once(sctx, req.Chat, req.MsgID, func(ctx context.Context) (any, error) {
+			return d.sendSticker(ctx, req.Chat, req.SrcChat, req.Msg, req.ReplyTo)
+		})
 	case ipc.OpRevoke:
 		return nil, d.revoke(ctx, req.Chat, req.Msg)
 	case ipc.OpEdit:
@@ -903,15 +1039,21 @@ func (d *Daemon) handle(conn uint64, req ipc.Request) (res any, err error) {
 	case ipc.OpSendFile:
 		fctx, fcancel := context.WithTimeout(context.Background(), 10*time.Minute)
 		defer fcancel()
-		return d.sendFile(fctx, req.Chat, req.Path, req.Text, req.ReplyTo, parseSendOpts(req.Options))
+		return d.once(fctx, req.Chat, req.MsgID, func(ctx context.Context) (any, error) {
+			return d.sendFile(ctx, req.Chat, req.Path, req.Text, req.ReplyTo, parseSendOpts(req.Options))
+		})
 	case ipc.OpSendAudio:
 		actx, acancel := context.WithTimeout(context.Background(), 3*time.Minute)
 		defer acancel()
-		return d.sendAudio(actx, req.Chat, req.Path, req.Seconds, req.ReplyTo)
+		return d.once(actx, req.Chat, req.MsgID, func(ctx context.Context) (any, error) {
+			return d.sendAudio(ctx, req.Chat, req.Path, req.Seconds, req.ReplyTo)
+		})
 	case ipc.OpSendImage:
 		ictx, icancel := context.WithTimeout(context.Background(), 3*time.Minute)
 		defer icancel()
-		return d.sendImage(ictx, req.Chat, req.Path, req.Text, req.ReplyTo, parseSendOpts(req.Options))
+		return d.once(ictx, req.Chat, req.MsgID, func(ctx context.Context) (any, error) {
+			return d.sendImage(ctx, req.Chat, req.Path, req.Text, req.ReplyTo, parseSendOpts(req.Options))
+		})
 	case ipc.OpTranscribe:
 		tctx, tcancel := context.WithTimeout(context.Background(), 10*time.Minute)
 		defer tcancel()
@@ -968,6 +1110,12 @@ func (d *Daemon) replyContext(chat, replyTo string) (*waE2E.ContextInfo, *ipc.Qu
 	if err != nil {
 		return nil, nil, fmt.Errorf("mensagem respondida não encontrada: %w", err)
 	}
+	if orig.Kind == ipc.KindSystem || orig.Kind == ipc.KindWaiting {
+		return nil, nil, errOwnLine
+	}
+	if orig.Kind == "revoked" {
+		return nil, nil, errRevoked
+	}
 	// O celular mostra a citação a partir de QuotedMessage. Com o
 	// protobuf original vai a mensagem exata (com miniatura, se for foto);
 	// sem ele (history sync antigo), vai só o texto.
@@ -997,10 +1145,13 @@ func (d *Daemon) replyContext(chat, replyTo string) (*waE2E.ContextInfo, *ipc.Qu
 // Quote e Media; o resto vem da resposta do servidor. afterSend roda com o ID
 // definitivo antes do broadcast (a imagem usa para entrar no cache).
 func (d *Daemon) sendAndStore(ctx context.Context, jid types.JID, msg *waE2E.Message, m ipc.Message, afterSend func(id string) *ipc.Media) (any, error) {
+	if isStatusJID(jid) {
+		return nil, errStatusSend // nem chega a montar: sendMessage também recusa
+	}
 	// Conversa temporária: a mensagem leva o prazo, senão não some.
 	secs := d.st.Ephemeral(jid.String())
 	withExpiration(msg, uint32(secs))
-	resp, err := d.cli.SendMessage(ctx, jid, msg)
+	resp, err := d.sendMessage(ctx, jid, msg)
 	if err != nil {
 		return nil, err
 	}
@@ -1016,6 +1167,9 @@ func (d *Daemon) sendAndStore(ctx context.Context, jid types.JID, msg *waE2E.Mes
 		d.log.Error("gravando enviada", "err", err)
 	}
 	_ = d.st.SetStatus(m.Chat, []string{m.ID}, 1)
+	if d.applyPending(ctx, m.Chat, m.ID) {
+		defer d.pushChanged(m.Chat, m.ID) // mudou em outro aparelho antes de a resposta chegar
+	}
 	one := []ipc.Message{m}
 	d.fillSenders(ctx, one)
 	d.fillMentions(ctx, one)
@@ -1074,7 +1228,7 @@ func (d *Daemon) markRead(ctx context.Context, chat string) error {
 	}
 	bySender := map[string][]types.MessageID{}
 	for _, m := range msgs {
-		if !m.FromMe {
+		if !m.FromMe && !ownLine(m) {
 			bySender[m.Sender] = append(bySender[m.Sender], m.ID)
 		}
 	}

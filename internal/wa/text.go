@@ -11,10 +11,10 @@ import (
 )
 
 // describe reduz uma mensagem do WhatsApp a (tipo, texto). Mídia vira um
-// marcador com a legenda, já que o MVP não baixa arquivos. Mensagens de
-// protocolo (reação, edição, apagar) devolvem kind "" e são ignoradas.
+// marcador com a legenda. Mensagens de protocolo (reação, edição, apagar)
+// devolvem kind "" e são ignoradas. msgFields classifica todos os tipos.
 func describe(m *waE2E.Message) (kind, text string) {
-	if m == nil {
+	if m = unwrapContent(m); m == nil {
 		return "", ""
 	}
 	switch {
@@ -69,10 +69,8 @@ func describe(m *waE2E.Message) (kind, text string) {
 		return "other", "[localização em tempo real]"
 	case pollOf(m) != nil:
 		return "other", "[enquete: " + pollOf(m).GetName() + "]"
-	case viewOnce(m):
-		return "other", "[visualização única]"
 	}
-	return "", ""
+	return describeMore(m)
 }
 
 // quoteOf extrai a citação de uma resposta. Toda mensagem com conteúdo pode
@@ -117,6 +115,8 @@ func contextInfo(m *waE2E.Message) *waE2E.ContextInfo {
 		ci = m.GetLiveLocationMessage().GetContextInfo()
 	case m.GetContactsArrayMessage() != nil:
 		ci = m.GetContactsArrayMessage().GetContextInfo()
+	default:
+		ci = anyContextInfo(m)
 	}
 	return ci
 }

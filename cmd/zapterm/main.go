@@ -347,6 +347,15 @@ func demoRun(login bool) error {
 	sock := filepath.Join(os.TempDir(), fmt.Sprintf("zapterm-demo-%d.sock", os.Getpid()))
 	os.Setenv("ZAPTERM_SOCKET", sock)
 	os.Setenv("ZAPTERM_DEMO", "1") // a TUI abre a primeira conversa sozinha
+	// Cache e dados (iniciais, emojis recentes, rascunhos) vão para uma pasta
+	// temporária: a demonstração não toca nos seus.
+	dir, err := os.MkdirTemp("", "zapterm-demo-*")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(dir)
+	os.Setenv("ZAPTERM_CACHE_DIR", filepath.Join(dir, "cache"))
+	os.Setenv("ZAPTERM_DATA_DIR", filepath.Join(dir, "data"))
 	serve := demo.Serve
 	if login {
 		serve = demo.ServeLogin // começa na tela de login (QR de mentira)

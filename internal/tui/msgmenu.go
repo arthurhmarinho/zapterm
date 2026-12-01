@@ -28,8 +28,11 @@ type popMenu struct {
 }
 
 func (m *model) openMsgMenu() tea.Cmd {
+	if it, ok := m.selectedOut(); ok {
+		return m.openOutMenu(it)
+	}
 	msg, ok := m.selectedMsg()
-	if !ok || msg.Kind == "revoked" {
+	if !ok || inert(msg) {
 		return nil
 	}
 	var opts []popOpt
@@ -86,8 +89,11 @@ func (m *model) openMsgMenu() tea.Cmd {
 // openDeleteMenu: alt+d pergunta para quem apagar. "Para todos" só nas
 // suas e dentro do prazo do WhatsApp (~60 h).
 func (m *model) openDeleteMenu() tea.Cmd {
+	if it, ok := m.selectedOut(); ok {
+		return m.discardOut(it)
+	}
 	msg, ok := m.selectedMsg()
-	if !ok || msg.Kind == "revoked" {
+	if !ok || msg.Kind == "revoked" || msg.Kind == ipc.KindSystem {
 		return nil
 	}
 	opts := []popOpt{{"Apagar para mim", func() tea.Cmd { return m.deleteForMe(msg) }}}
@@ -173,15 +179,6 @@ func (m *model) replyPrivately(msg ipc.Message) tea.Cmd {
 	return cmd
 }
 
-// replyRef: o ID da resposta para o daemon; de outra conversa vai como
-// "conversa|id".
-func (m *model) replyRef() string {
-	if m.replyTo.Chat != "" && m.replyTo.Chat != m.active {
-		return m.replyTo.Chat + "|" + m.replyTo.ID
-	}
-	return m.replyTo.ID
-}
-
 // ---------- apagar para mim, com desfazer ----------
 
 type pendingDelete struct {
@@ -253,7 +250,7 @@ func (m *model) loadStarred() tea.Cmd {
 // estrela aparece quando o daemon confirma (EvUpdate).
 func (m *model) toggleStar() tea.Cmd {
 	msg, ok := m.selectedMsg()
-	if !ok || msg.Kind == "revoked" {
+	if !ok || inert(msg) {
 		return nil
 	}
 	on, done := "1", "mensagem favoritada"

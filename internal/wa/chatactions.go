@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"go.mau.fi/whatsmeow/types/events"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -163,10 +164,15 @@ func (d *Daemon) checkNumber(ctx context.Context, phone string) (*ipc.Chat, erro
 // lastKey: horário e chave da última mensagem do chat (arquivar e marcar
 // como não lida levam isso).
 func (d *Daemon) lastKey(chat string, jid, target types.JID) (time.Time, *waCommon.MessageKey) {
-	last, err := d.st.Messages(chat, 1, 0)
-	if err != nil || len(last) != 1 {
+	msgs, err := d.st.Messages(chat, 100, 0)
+	if err != nil {
 		return time.Time{}, nil
 	}
+	msgs = slices.DeleteFunc(msgs, ownLine)
+	if len(msgs) == 0 {
+		return time.Time{}, nil
+	}
+	last := msgs[len(msgs)-1:]
 	key := &waCommon.MessageKey{RemoteJID: proto.String(target.String()), FromMe: proto.Bool(last[0].FromMe),
 		ID: proto.String(last[0].ID)}
 	if jid.Server == types.GroupServer && !last[0].FromMe {

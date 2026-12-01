@@ -56,10 +56,10 @@ func (d *Daemon) revoke(ctx context.Context, chat, id string) error {
 	if m.Kind == "revoked" {
 		return nil
 	}
-	if _, err := d.cli.SendMessage(ctx, jid, d.cli.BuildRevoke(jid, types.EmptyJID, id)); err != nil {
+	if _, err := d.sendMessage(ctx, jid, d.cli.BuildRevoke(jid, types.EmptyJID, id)); err != nil {
 		return err
 	}
-	d.applyUpdate(chat, id, "revoked", "", false, true)
+	d.applyRevoke(chat, id, true)
 	return nil
 }
 
@@ -79,10 +79,18 @@ func (d *Daemon) edit(ctx context.Context, chat, id, text string) error {
 	if text == m.Text {
 		return nil
 	}
-	if _, err := d.cli.SendMessage(ctx, jid, d.cli.BuildEdit(jid, id, &waE2E.Message{Conversation: proto.String(text)})); err != nil {
+	content := &waE2E.Message{Conversation: proto.String(text)}
+	resp, err := d.sendMessage(ctx, jid, d.cli.BuildEdit(jid, id, content))
+	if err != nil {
 		return err
 	}
-	d.applyUpdate(chat, id, "text", text, true, true)
+	// O protobuf de agora, não o de antes do envio: outro aparelho pode ter
+	// mexido nela no meio.
+	d.changeMu.Lock()
+	defer d.changeMu.Unlock()
+	if now, raw, err := d.st.Message(chat, id); err == nil {
+		d.applyEdit(now, raw, content, resp.Timestamp, true)
+	}
 	return nil
 }
 
@@ -231,6 +239,10 @@ func (d *Daemon) removeLocal(chat, msgID string) {
 	}
 	if err := d.st.DeleteMessage(chat, msgID); err != nil {
 		d.log.Warn("apagando para mim", "err", err)
+		return
+	}
+	if chat == statusChat {
+		d.pushStatuses()
 		return
 	}
 	d.srv.Broadcast(ipc.EvUpdate, ipc.Message{ID: msgID, Chat: chat, Kind: "deleted"})

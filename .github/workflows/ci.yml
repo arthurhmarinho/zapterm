@@ -15,6 +15,24 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version: ${{ matrix.go }}
+      - name: gofmt
+        if: matrix.go == 'stable'
+        run: |
+          fora=$(gofmt -l internal cmd)
+          if [ -n "$fora" ]; then
+            echo "::error::arquivos fora do gofmt:"
+            echo "$fora"
+            exit 1
+          fi
       - run: go vet ./...
       - run: go test ./...
       - run: CGO_ENABLED=0 go build ./cmd/zapterm
+
+  race:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: stable
+      - run: go test -race ./internal/wa ./internal/ipc ./internal/store ./internal/outbox ./internal/daemonctl ./internal/tui

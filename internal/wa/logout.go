@@ -12,6 +12,7 @@ import (
 	"go.mau.fi/whatsmeow/types/events"
 
 	"github.com/arthurhmarinho/zapterm/internal/ipc"
+	"github.com/arthurhmarinho/zapterm/internal/outbox"
 	"github.com/arthurhmarinho/zapterm/internal/paths"
 )
 
@@ -87,6 +88,7 @@ func (d *Daemon) logout(ctx context.Context) error {
 
 // afterLogout: estado, barra, presença e saída do daemon.
 func (d *Daemon) afterLogout() {
+	d.forgetDrafts()
 	d.setStatus("logged_out")
 	d.clearUnreadWidget()
 	availMu.Lock()
@@ -94,6 +96,22 @@ func (d *Daemon) afterLogout() {
 	availMu.Unlock()
 	d.notif.reset()
 	d.exitSoon()
+}
+
+// forgetDrafts apaga os rascunhos e o outbox da conta que saiu (a TUI aberta apaga os
+// dela ao saber; esta cobre não haver nenhuma).
+func (d *Daemon) forgetDrafts() {
+	d.mu.Lock()
+	me := d.status.Me
+	d.mu.Unlock()
+	if user, _, _ := strings.Cut(me, "@"); user != "" {
+		if f, err := paths.Drafts(user); err == nil {
+			_ = os.Remove(f)
+		}
+		if err := outbox.Forget(user); err != nil {
+			d.log.Warn("apagando o outbox", "err", err)
+		}
+	}
 }
 
 // exitSoon cancela o Run depois de exitDelay.

@@ -8,7 +8,6 @@ package tui
 
 import (
 	"encoding/json"
-	"fmt"
 	"os"
 	"regexp"
 	"slices"
@@ -22,6 +21,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/arthurhmarinho/zapterm/internal/ipc"
+	"github.com/arthurhmarinho/zapterm/internal/outbox"
 )
 
 type pane int
@@ -90,6 +90,19 @@ type model struct {
 	attach     *attachment
 	drafts     map[string]draft // o que ficou escrito em cada conversa
 
+	draftSaved map[string]string // rascunhos como estão no arquivo
+	draftsOf   string            // conta de que eles são
+	draftTick  bool              // gravação marcada
+
+	out    []outbox.Item   // o que ainda não saiu (ou não se sabe)
+	outOf  string          // conta de que eles são
+	flying map[string]bool // pedidos a caminho, pelo ID
+
+	contacts    []ipc.Chat                // agenda, sem conversa (busca)
+	contactsAt  time.Time                 // quando foi pedida
+	groupStates map[string]ipc.GroupState // só admins? você é um?
+	msgsLoaded  bool                      // as mensagens da conversa já vieram
+
 	// Seletor de figurinhas (ctrl+s)
 	picking   bool
 	stickers  []ipc.Sticker
@@ -126,19 +139,21 @@ type model struct {
 	qrView         string          // QR do link de convite aberto
 	oldWanted      *ipc.Message    // mídia antiga pedida ao celular (ctrl+o)
 	pendingDel     *pendingDelete  // apagar para mim esperando os 5 s de desfazer
+	micClickAt     time.Time       // último clique no botão de gravar
 	recReview      *recReview      // gravação parada esperando você ouvir e decidir
 
-	editing       *ipc.Message  // mensagem sua sendo editada (alt+e)
-	chans         *chanDir      // explorar canais
-	stories       *stories      // tela de status (alt+r)
-	lists         []ipc.List    // listas do celular
-	listID        string        // lista do filtro tabLists
-	newGroup      *[]ipc.Chat   // novo grupo: a busca escolhe as pessoas
-	groupPhotoFor string        // o seletor de arquivos escolhe a foto deste grupo
-	forwarding    []ipc.Message // a encaminhar (alt+w): a busca escolhe os destinos
-	fwdTargets    []ipc.Chat    // destinos marcados (até 5)
-	selAnchor     int           // começo da seleção de várias (shift+↑/↓); -1 = sem
-	help          bool          // tela de ajuda (F1)
+	editing    *ipc.Message  // mensagem sua sendo editada (alt+e)
+	chans      *chanDir      // explorar canais
+	stories    *stories      // seção Status aberta (alt+r)
+	statuses   []ipc.Message // status das últimas 24 h
+	statusNew  int           // pessoas com status não vistos (●N no título)
+	lists      []ipc.List    // listas do celular
+	listID     string        // lista do filtro tabLists
+	newGroup   *[]ipc.Chat   // novo grupo: a busca escolhe as pessoas
+	forwarding []ipc.Message // a encaminhar (alt+w): a busca escolhe os destinos
+	fwdTargets []ipc.Chat    // destinos marcados (até 5)
+	selAnchor  int           // começo da seleção de várias (shift+↑/↓); -1 = sem
+	help       bool          // tela de ajuda (F1)
 
 	menu          *chatMenu         // menu do chat (alt+m)
 	keyRemap      map[string]string // teclas do config → teclas padrão
@@ -174,12 +189,13 @@ type model struct {
 
 	imgs      *images
 	avatars   map[string]*ipc.Media // jid -> foto (nil = sem foto ou buscando)
-	avAsked   map[string]bool
+	avAsked   map[string]time.Time  // quando a foto de cada JID foi pedida
 	avQueue   []string
 	avTries   map[string]int    // falhas seguidas ao pedir a foto de cada JID
 	fallbacks map[string]string // jid -> PNG com iniciais
 
 	status  string
+	note    string        // aviso fixo da conta (bloqueio, versão velha)
 	pair    *ipc.PairInfo // QR e código da tela de login (status "pairing")
 	loginQR bool          // tela de login: mostrar o QR mesmo com o código pedido
 	me      string        // seu JID e nome de perfil, para a foto no topo
@@ -259,6 +275,7 @@ func Run() error {
 	}
 	defer func() { m.cli.Close() }()
 	_, err = tea.NewProgram(m).Run()
+	m.persistDrafts() // o outbox já está no disco
 	m.cleanupAudio()
 	m.imgs.cleanup()
 	return err
@@ -267,7 +284,7 @@ func Run() error {
 func newModel(cli *ipc.Client) *model {
 	m := &model{cli: cli, input: newInput(), search: newSearch(), vp: viewport.New(), emojiRecent: loadRecentEmoji(),
 		status: "conectando", termFocused: true, msgSel: -1, selAnchor: -1, imgs: newImages(),
-		avatars: map[string]*ipc.Media{}, avAsked: map[string]bool{}, avTries: map[string]int{}, fallbacks: map[string]string{},
+		avatars: map[string]*ipc.Media{}, avAsked: map[string]time.Time{}, avTries: map[string]int{}, fallbacks: map[string]string{},
 		autoAsked: map[string]bool{}, presence: map[string]*presenceState{},
 		members: map[string][]ipc.Member{}, mentioned: map[string]string{}}
 	m.vp.MouseWheelEnabled = false // a roda é tratada em input.go
@@ -308,7 +325,7 @@ func newSearch() textinput.Model {
 }
 
 func (m *model) Init() tea.Cmd {
-	return tea.Batch(m.loadChats(), m.loadStatus(), waitEvent(m.cli))
+	return tea.Batch(m.loadChats(), m.loadStatus(), m.loadStatuses(), waitEvent(m.cli))
 }
 
 // ---------- comandos (rodam fora do loop de UI) ----------
@@ -363,22 +380,11 @@ func (m *model) markRead(chat string) tea.Cmd {
 	return m.call(ipc.Request{Op: ipc.OpRead, Chat: chat}, nil, nil)
 }
 
-func (m *model) send(req ipc.Request) tea.Cmd {
-	cli := m.cli
-	return func() tea.Msg {
-		// A mensagem enviada volta como evento; aqui só interessa o erro.
-		if err := cli.Call(req, nil); err != nil {
-			return errMsg{fmt.Errorf("não enviou: %w", err)}
-		}
-		return nil
-	}
-}
-
 // syncViewing conta ao daemon qual chat está na tela, para ele não notificar
 // mensagem que você já está vendo.
 func (m *model) syncViewing() tea.Cmd {
 	want := ""
-	if m.termFocused {
+	if m.chatVisible() {
 		want = m.active
 	}
 	if want == m.sentViewing {
@@ -401,14 +407,23 @@ func reconnect() tea.Cmd {
 // próximo quadro vai mostrar e manda ao kitty as imagens novas.
 func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	_, cmd := m.update(msg)
+	if d := m.scheduleDrafts(); d != nil {
+		cmd = tea.Batch(cmd, d)
+	}
 	m.prepareAvatars()
-	if (m.profileOpen || m.galleryShown() || m.meOpen) && m.w > 0 {
-		// Dispara as transmissões das fotos neste Update.
-		if m.meOpen {
+	if m.w > 0 {
+		// Desenha o painel agora, para as transmissões das fotos dele saírem
+		// neste Update (a ordem é a do View).
+		switch {
+		case m.stories != nil:
+			m.viewStatusList(m.geom())
+			m.viewStatus(m.geom())
+		case m.meOpen:
 			m.viewMe(m.geom())
-		} else if m.gallery != nil {
+		case m.chans != nil:
+		case m.gallery != nil:
 			m.viewGallery(m.geom())
-		} else {
+		case m.profileOpen:
 			m.viewProfile(m.geom())
 		}
 	}
@@ -467,6 +482,15 @@ func (m *model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			f.fields[f.idx].in, cmd = f.fields[f.idx].in.Update(msg)
 			return m, cmd
 		}
+		if m.stories != nil {
+			// Arquivo arrastado vira status (com confirmação); texto colado não
+			// pode cair na caixa da conversa escondida.
+			return m, m.onStatusPicked(droppedFiles(msg.Content))
+		}
+		if reason := m.cantWrite(); reason != "" && !m.searching {
+			m.setFlash(reason)
+			return m, nil
+		}
 		// Arquivo arrastado para o kitty chega como o caminho colado.
 		if files := droppedFiles(msg.Content); len(files) > 0 && m.active != "" && !m.searching {
 			m.setAttachments(files)
@@ -484,6 +508,9 @@ func (m *model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, cmd
 
 	case pasteTextMsg:
+		if m.cantWrite() != "" {
+			return m, nil
+		}
 		m.input.InsertString(string(msg))
 		m.layout()
 		return m, nil
@@ -498,8 +525,9 @@ func (m *model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.FocusMsg:
 		m.termFocused = true
 		m.imgs.refocus(time.Now())
+		m.releaseAvatars(avatarFocusAge)
 		cmds := []tea.Cmd{m.syncViewing()}
-		if m.activeChat.Unread > 0 {
+		if m.activeChat.Unread > 0 && m.chatVisible() {
 			// Voltou para a janela com mensagem nova no chat aberto.
 			cmds = append(cmds, m.markRead(m.active))
 		}
@@ -511,9 +539,11 @@ func (m *model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case chatsMsg:
 		m.chats, m.lists = msg.chats, msg.lists
+		m.chats = slices.DeleteFunc(m.chats, func(c ipc.Chat) bool { return c.JID == statusChat })
 		if m.tab == tabLists && m.listByID(m.listID) == nil {
 			m.tab, m.listID = tabAll, "" // a lista sumiu no celular
 		}
+		m.ensureOutChats()
 		m.sortChats()
 		m.applyFilter()
 		if m.pendingOpen.JID != "" {
@@ -632,12 +662,33 @@ func (m *model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.onPairCode(string(msg))
 		return m, nil
 
-	case chosenMsg:
-		if chat := m.groupPhotoFor; chat != "" {
-			m.groupPhotoFor = ""
-			return m, m.call(ipc.Request{Op: ipc.OpGroupSet, Chat: chat, Text: "photo", Options: []string{msg[0]}}, nil,
-				func() tea.Msg { return groupChangedMsg{chat: chat, done: "foto do grupo trocada"} })
+	case outDoneMsg:
+		return m, m.onOutDone(msg)
+	case outCheckedMsg:
+		m.noteSent(msg.ids...)
+		return m, m.pump()
+	case draftSaveMsg:
+		m.draftTick = false
+		m.persistDrafts()
+		return m, nil
+	case contactsMsg:
+		m.contacts = msg.list
+		m.applyFilter()
+		return m, nil
+	case groupStateMsg:
+		if m.groupStates == nil {
+			m.groupStates = map[string]ipc.GroupState{}
 		}
+		m.groupStates[msg.chat] = msg.state
+		m.layout()
+		return m, nil
+	case mePhotoMsg:
+		m.confirmMePhoto(msg.path)
+		return m, nil
+	case groupPhotoMsg:
+		return m, m.call(ipc.Request{Op: ipc.OpGroupSet, Chat: msg.chat, Text: "photo", Options: []string{msg.path}}, nil,
+			func() tea.Msg { return groupChangedMsg{chat: msg.chat, done: "foto do grupo trocada"} })
+	case chosenMsg:
 		m.setAttachments(msg)
 		return m, nil
 	case groupChangedMsg:
@@ -648,17 +699,24 @@ func (m *model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case followedMsg:
 		return m, m.onFollowed(msg)
 	case statusesMsg:
-		m.onStatuses(msg)
+		return m, m.onStatuses(msg)
+	case statusErrMsg:
+		m.onStatusErr(msg)
 		return m, nil
 	case statusMediaMsg:
 		m.onStatusMedia(msg)
 		return m, nil
-	case statusPostedMsg:
-		m.setFlash("status publicado")
-		if m.stories != nil {
-			return m, m.loadStatuses()
-		}
+	case statusPickedMsg:
+		return m, m.onStatusPicked(msg)
+	case audienceMsg:
+		m.onAudience(msg)
 		return m, nil
+	case viewersMsg:
+		m.onViewers(msg)
+		return m, nil
+	case statusDoneMsg:
+		m.setFlash(string(msg))
+		return m, m.loadStatuses()
 	case subGroupsMsg:
 		m.onSubGroups(msg)
 		return m, nil
@@ -693,11 +751,7 @@ func (m *model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.cli.Close()
 		m.cli = msg.cli
 		m.sentViewing = ""
-		cmds := []tea.Cmd{m.loadChats(), m.loadStatus(), waitEvent(m.cli), m.syncViewing()}
-		if m.active != "" {
-			cmds = append(cmds, m.loadMessages(m.active, 0))
-		}
-		return m, tea.Batch(cmds...)
+		return m, tea.Batch(m.reloadAll(), waitEvent(m.cli))
 
 	case mediaMsg:
 		return m, m.onMedia(msg)
@@ -717,9 +771,11 @@ func (m *model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case avatarMsg:
+		// Sem foto (media nil) também redesenha: volta às iniciais.
+		changed := !sameAvatar(m.avatars[msg.jid], msg.media)
 		m.avatars[msg.jid] = msg.media
 		delete(m.avTries, msg.jid) // respondeu: a próxima falha começa do zero
-		if msg.media != nil && m.activeChat.Kind == "group" {
+		if changed && m.activeChat.Kind == "group" {
 			m.rerenderKeepingPlace()
 		}
 		return m, nil
@@ -759,19 +815,56 @@ func (m *model) rerenderKeepingPlace() {
 	}
 }
 
+// reloadAll recarrega tudo que a tela mostra: depois de reconectar, o que
+// aconteceu no meio não virou evento.
+func (m *model) reloadAll() tea.Cmd {
+	m.releaseAvatars(0)
+	m.members = map[string][]ipc.Member{}
+	cmds := []tea.Cmd{m.loadChats(), m.loadStatus(), m.syncViewing(), m.reloadGallery(), m.loadOutbox()}
+	if m.active != "" {
+		m.gap, m.msgSel = false, -1 // as mensagens recarregam do fim
+		cmds = append(cmds, m.loadMessages(m.active, 0), m.loadPins(m.active), m.loadAdmin(m.active), m.loadGroupState(m.active))
+	}
+	cmds = append(cmds, m.loadStatuses())
+	if m.tab == tabStarred {
+		cmds = append(cmds, m.loadStarred())
+	}
+	if m.profileOpen {
+		cmds = append(cmds, m.reloadProfile())
+	}
+	if m.meOpen {
+		cmds = append(cmds, m.refreshMe())
+	}
+	return tea.Batch(cmds...)
+}
+
 func (m *model) onEvent(f ipc.Frame) tea.Cmd {
 	switch f.Event {
+	case ipc.EvAvatar:
+		return m.onAvatarChange(f.Data)
+	case ipc.EvNames:
+		return m.onNames(f.Data)
+	case ipc.EvGroup:
+		return m.onGroupEvent(f.Data)
+	case ipc.EvMe:
+		if m.meOpen {
+			return m.refreshMe()
+		}
 	case ipc.EvStatus:
 		var st ipc.Status
 		if json.Unmarshal(f.Data, &st) == nil {
 			return m.onStatus(st)
 		}
+	case ipc.EvOutbox:
+		return m.loadOutbox()
+	case ipc.EvStatuses:
+		return m.loadStatuses()
 	case ipc.EvReload:
-		return tea.Batch(m.loadChats(), m.reloadGallery(), m.afterRefetch())
+		return tea.Batch(m.loadChats(), m.reloadGallery(), m.afterRefetch(), m.loadStatuses())
 	case ipc.EvChat:
 		var c ipc.Chat
-		if json.Unmarshal(f.Data, &c) != nil {
-			return nil
+		if json.Unmarshal(f.Data, &c) != nil || c.JID == statusChat {
+			return nil // status não é conversa (um daemon antigo ainda manda)
 		}
 		if i := m.chatIndex(c.JID); i >= 0 {
 			m.chats[i] = c
@@ -793,7 +886,7 @@ func (m *model) onEvent(f ipc.Frame) tea.Cmd {
 		}
 	case ipc.EvOpen:
 		var o ipc.Open
-		if json.Unmarshal(f.Data, &o) == nil {
+		if json.Unmarshal(f.Data, &o) == nil && o.Chat != statusChat {
 			m.openRequested(o.Chat)
 			return m.flushPendingOpen()
 		}
@@ -829,7 +922,13 @@ func (m *model) onEvent(f ipc.Frame) tea.Cmd {
 		return reload
 	case ipc.EvMessage:
 		var msg ipc.Message
-		if json.Unmarshal(f.Data, &msg) != nil || msg.Chat != m.active {
+		if json.Unmarshal(f.Data, &msg) != nil {
+			return nil
+		}
+		if msg.FromMe {
+			m.noteSent(msg.ID) // com a conversa fechada também
+		}
+		if msg.Chat != m.active {
 			return nil
 		}
 		if slices.ContainsFunc(m.msgs, func(x ipc.Message) bool { return x.ID == msg.ID }) {
@@ -843,9 +942,10 @@ func (m *model) onEvent(f ipc.Frame) tea.Cmd {
 		if following {
 			m.msgSel = -1
 		}
+		m.syncOutbox() // as que ainda não saíram ficam por último
 		m.refreshMessages(m.vp.AtBottom() || msg.FromMe)
 		cmds := []tea.Cmd{m.autoStickers([]ipc.Message{msg})}
-		if !msg.FromMe && m.termFocused {
+		if !msg.FromMe && m.chatVisible() {
 			// Chat aberto na tela = lido, como no app.
 			cmds = append(cmds, m.markRead(m.active))
 		}
@@ -858,9 +958,11 @@ func (m *model) onMessages(msg msgsMsg) tea.Cmd {
 	if msg.chat != m.active {
 		return nil
 	}
+	m.msgsLoaded = true
 	if !msg.older {
 		m.msgs = msg.msgs
 		m.noMoreOld = len(msg.msgs) < pageSize
+		m.syncOutbox()
 		m.refreshMessages(true)
 		m.markUnread()
 		return m.autoStickers(msg.msgs)
@@ -877,6 +979,7 @@ func (m *model) onMessages(msg msgsMsg) tea.Cmd {
 		m.msgSel += len(msg.msgs)
 	}
 	m.msgs = append(msg.msgs, m.msgs...)
+	m.syncOutbox()
 	m.refreshMessages(false)
 	m.vp.SetYOffset(off + m.vp.TotalLineCount() - before)
 	return m.autoStickers(msg.msgs)
@@ -892,6 +995,9 @@ var phoneRe = regexp.MustCompile(`^\+?[\d\s().-]{10,}$`)
 type checkedMsg struct{ chat *ipc.Chat }
 
 func (m *model) open(c ipc.Chat) tea.Cmd {
+	if c.JID == statusChat {
+		return nil // nunca é conversa
+	}
 	if strings.HasPrefix(c.JID, hitMarker) {
 		return m.openHit(c)
 	}
@@ -921,7 +1027,7 @@ func (m *model) open(c ipc.Chat) tea.Cmd {
 	m.profileOpen, m.profile, m.gallery = false, nil, nil
 	m.saveDraft()
 	m.active, m.activeChat = c.JID, c
-	m.msgs = nil
+	m.msgs, m.msgsLoaded = nil, false
 	m.msgSel, m.selAnchor = -1, -1
 	m.mention, m.voting, m.finding = mentionState{}, nil, nil
 	m.unreadCount, m.unreadID = c.Unread, ""
@@ -930,7 +1036,7 @@ func (m *model) open(c ipc.Chat) tea.Cmd {
 	m.layout()
 	m.refreshMessages(true)
 	m.pins, m.pinIdx = nil, 0
-	cmds := []tea.Cmd{m.loadMessages(c.JID, 0), stop, m.loadPins(c.JID), m.loadAdmin(c.JID)}
+	cmds := []tea.Cmd{m.loadMessages(c.JID, 0), stop, m.loadPins(c.JID), m.loadAdmin(c.JID), m.loadGroupState(c.JID)}
 	if c.Unread > 0 {
 		cmds = append(cmds, m.markRead(c.JID))
 	}
@@ -959,6 +1065,9 @@ func (m *model) openMedia(i int) tea.Cmd {
 		return nil
 	}
 	msg := m.msgs[i]
+	if isLocal(msg) {
+		return nil // ainda não saiu: não há o que abrir
+	}
 	if c := msg.Card; c != nil && c.Type == "poll" {
 		return m.openPoll(msg)
 	}
@@ -973,6 +1082,9 @@ func (m *model) openMedia(i int) tea.Cmd {
 		chat, id := msg.Chat, msg.ID
 		return m.call(ipc.Request{Op: ipc.OpRejectCall, Chat: chat, Msg: id}, nil,
 			func() tea.Msg { return flashMsg("chamada recusada") })
+	}
+	if msg.Kind == ipc.KindSystem || msg.Kind == ipc.KindWaiting {
+		return nil
 	}
 	if msg.Kind == "text" || msg.Kind == "other" {
 		// Mensagem com link: ctrl+o abre o primeiro no navegador.
@@ -1090,13 +1202,14 @@ func (m *model) sendSticker(i int) tea.Cmd {
 		return nil
 	}
 	st := m.stickers[i]
-	req := ipc.Request{Op: ipc.OpSendSticker, Chat: m.active, SrcChat: st.Chat, Msg: st.ID}
-	if m.replyTo != nil {
-		req.ReplyTo = m.replyRef()
+	cmd, ok := m.queue(withReply(outbox.Item{Kind: "sticker", Label: "[figurinha]",
+		Req: ipc.Request{Op: ipc.OpSendSticker, Chat: m.active, SrcChat: st.Chat, Msg: st.ID}}, m.replyTo))
+	if !ok {
+		return nil
 	}
 	m.replyTo, m.msgSel = nil, -1
 	m.closeStickers()
-	return m.send(req)
+	return cmd
 }
 
 func (m *model) onMedia(msg mediaMsg) tea.Cmd {
@@ -1134,8 +1247,8 @@ func (m *model) avatar(jid, name string, cols, rows int) string {
 	if !m.imgs.enabled {
 		return textAvatar(jid, name, cols, rows)
 	}
-	if !m.avAsked[jid] {
-		m.avAsked[jid] = true
+	if _, ok := m.avAsked[jid]; !ok {
+		m.avAsked[jid] = time.Now()
 		m.avQueue = append(m.avQueue, jid)
 	}
 	if md := m.avatars[jid]; md != nil {
@@ -1178,6 +1291,57 @@ func (m *model) prepareAvatars() {
 	if m.me != "" {
 		m.smallAvatar(m.me, m.myName)
 	}
+}
+
+// avatarFocusAge: ao voltar o foco, fotos pedidas há mais que isto são
+// pedidas de novo (o daemon responde do cache e revalida o que venceu).
+const avatarFocusAge = 30 * time.Minute
+
+// sameAvatar: as duas respostas mostram a mesma imagem.
+func sameAvatar(a, b *ipc.Media) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return a.Preview == b.Preview
+}
+
+// releaseAvatars deixa pedir de novo as fotos pedidas há mais de age (0 =
+// todas). A imagem que há continua na tela até a resposta.
+func (m *model) releaseAvatars(age time.Duration) {
+	n := len(m.avAsked)
+	for jid, at := range m.avAsked {
+		if age == 0 || time.Since(at) > age {
+			delete(m.avAsked, jid)
+			delete(m.avTries, jid)
+		}
+	}
+	if len(m.avAsked) != n && m.activeChat.Kind == "group" {
+		m.rerenderKeepingPlace() // as dos participantes saem daqui
+	}
+}
+
+// onAvatarChange: a foto de alguém mudou. Libera o JID; o quadro que o mostra
+// pede de novo, com a imagem antiga na tela até a resposta.
+func (m *model) onAvatarChange(data json.RawMessage) tea.Cmd {
+	var c ipc.AvatarChange
+	if json.Unmarshal(data, &c) != nil {
+		return nil
+	}
+	for _, jid := range c.JIDs {
+		delete(m.avAsked, jid)
+		delete(m.avTries, jid)
+	}
+	if m.activeChat.Kind == "group" {
+		m.rerenderKeepingPlace()
+	}
+	var cmds []tea.Cmd
+	if m.profileOpen && slices.Contains(c.JIDs, m.active) {
+		cmds = append(cmds, m.reloadProfile())
+	}
+	if m.meOpen && (slices.Contains(c.JIDs, m.me) || (m.meData != nil && slices.Contains(c.JIDs, m.meData.JID))) {
+		cmds = append(cmds, m.refreshMe())
+	}
+	return tea.Batch(cmds...)
 }
 
 // avatarRetryDelay é a espera antes de pedir de novo a foto de um JID que
@@ -1291,6 +1455,7 @@ func (m *model) applyFilter() {
 			for _, i := range fuzzyChats(q, m.chats) {
 				list = append(list, m.chats[i])
 			}
+			list = append(list, m.contactEntries(q)...)
 		}
 		if q == m.hitsQuery {
 			list = append(list, m.hitEntries()...)
@@ -1352,6 +1517,7 @@ func (m *model) startSearch() {
 	m.focus = paneList
 	m.input.Blur()
 	m.search.Focus()
+	m.contactsAt = time.Time{} // pede a agenda de novo no primeiro caractere
 }
 
 // stopSearch sai da busca; clear também apaga o texto e volta à lista.
@@ -1493,7 +1659,11 @@ func (m *model) refreshMessages(toBottom bool) {
 	case m.active == "":
 		content, m.spans = "", nil
 	case len(m.msgs) == 0:
-		content = paint(sText2.Render("\n  Carregando…"), cBgChat, w)
+		text := "\n  Carregando…"
+		if m.msgsLoaded {
+			text = "\n  Nenhuma mensagem ainda"
+		}
+		content = paint(sText2.Render(text), cBgChat, w)
 		m.spans = nil
 	default:
 		sel := -2 // sem destaque fora do painel da conversa
@@ -1503,7 +1673,7 @@ func (m *model) refreshMessages(toBottom bool) {
 		playID, elapsed := m.playState()
 		r := msgRenderer{w: w, isGroup: m.activeChat.Kind == "group", sel: sel, imgs: m.imgs, avatar: m.smallAvatar,
 			playID: playID, elapsed: elapsed, selFrom: -1, selTo: -1, paused: m.play != nil && m.play.paused, speed: m.audioSpeed,
-			unreadID: m.unreadID, unreadN: m.unreadCount}
+			unreadID: m.unreadID, unreadN: m.unreadCount, notes: m.outNotes()}
 		if a, b, ok := m.selRange(); ok {
 			r.selFrom, r.selTo = a, b
 		}
@@ -1529,7 +1699,19 @@ func (m *model) flushPendingOpen() tea.Cmd {
 	if m.searching {
 		m.stopSearch(true)
 	}
-	m.active = "" // força recarregar mesmo se for o chat já aberto
+	if c.JID == m.active {
+		// Recarrega o chat já aberto sem mexer no que está sendo escrito.
+		e, text := m.editing, m.input.Value()
+		m.saveDraft()
+		m.active = ""
+		cmd := m.open(c)
+		if e != nil {
+			m.editing = e
+			m.input.SetValue(text)
+			m.layout()
+		}
+		return cmd
+	}
 	return m.open(c)
 }
 

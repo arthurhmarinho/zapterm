@@ -27,7 +27,7 @@ func (d *Daemon) sendAudio(ctx context.Context, chat, path string, seconds int, 
 	if err != nil {
 		return nil, err
 	}
-	up, err := d.cli.Upload(ctx, data, whatsmeow.MediaAudio)
+	up, err := d.upload(ctx, data, whatsmeow.MediaAudio)
 	if err != nil {
 		return nil, fmt.Errorf("upload: %w", err)
 	}

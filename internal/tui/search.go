@@ -70,6 +70,54 @@ func (m *model) runSearch(q string) tea.Cmd {
 		func() tea.Msg { return hitsMsg{query: q, hits: out} })
 }
 
+type contactsMsg struct{ list []ipc.Chat }
+
+// loadContacts pede a agenda uma vez por busca; sem ela, só não há a seção.
+func (m *model) loadContacts() tea.Cmd {
+	if !m.contactsAt.IsZero() {
+		return nil
+	}
+	m.contactsAt = time.Now()
+	cli := m.cli
+	return func() tea.Msg {
+		var out []ipc.Chat
+		if cli.Call(ipc.Request{Op: ipc.OpContacts}, &out) != nil {
+			return nil
+		}
+		return contactsMsg{out}
+	}
+}
+
+// contactEntries: contatos da agenda que casam com a busca e não têm conversa
+// na lista (uma pode ter começado depois que a agenda chegou).
+func (m *model) contactEntries(q string) []ipc.Chat {
+	var out []ipc.Chat
+	for _, i := range fuzzyChats(q, m.contacts) {
+		c := m.contacts[i]
+		if m.chatIndex(c.JID) >= 0 {
+			continue
+		}
+		user, _, _ := strings.Cut(c.JID, "@")
+		c.LastText = "sem conversa ainda"
+		if strings.HasSuffix(c.JID, "@s.whatsapp.net") {
+			c.LastText = "+" + user
+		}
+		out = append(out, c)
+	}
+	return out
+}
+
+// isContactEntry: a entrada da lista é da seção "Contatos".
+func (m *model) isContactEntry(c ipc.Chat) bool {
+	return m.searchQuery() != "" && c.LastTS == 0 && c.Kind == "dm" && !strings.HasPrefix(c.JID, newChatMarker) &&
+		!strings.HasPrefix(c.JID, hitMarker) && m.chatIndex(c.JID) < 0
+}
+
+// contactsHead: a seção Contatos começa na entrada i.
+func (m *model) contactsHead(i int) bool {
+	return m.isContactEntry(m.list[i]) && (i == 0 || !m.isContactEntry(m.list[i-1]))
+}
+
 // hitEntries vira os resultados em entradas da lista.
 func (m *model) hitEntries() []ipc.Chat {
 	var out []ipc.Chat
@@ -109,9 +157,14 @@ func (m *model) openHit(entry ipc.Chat) tea.Cmd {
 		c = cur
 	}
 	stop := m.stopTyping()
-	m.active, m.activeChat = c.JID, c
-	m.msgs, m.msgSel, m.replyTo, m.attach = nil, -1, nil, nil
-	m.mention, m.mentioned = mentionState{}, map[string]string{}
+	if c.JID != m.active {
+		m.saveDraft() // o que está escrito é da conversa de antes
+		m.active = c.JID
+		m.restoreDraft()
+	}
+	m.activeChat = c
+	m.msgs, m.msgSel = nil, -1
+	m.mention = mentionState{}
 	m.loadingOld, m.noMoreOld, m.gap = false, false, false
 	m.layout()
 	m.refreshMessages(true)
@@ -138,6 +191,7 @@ func (m *model) onAround(msg aroundMsg) tea.Cmd {
 		return nil
 	}
 	m.msgs, m.gap, m.noMoreOld = msg.msgs, msg.moreNewer, false
+	m.syncOutbox()
 	for i, x := range m.msgs {
 		if x.ID == msg.target {
 			m.msgSel = i
@@ -170,6 +224,7 @@ func (m *model) onNewer(msg newerMsg) tea.Cmd {
 	sel := m.sel()
 	m.msgs = append(m.msgs, msg.msgs...)
 	m.msgSel = sel
+	m.syncOutbox()
 	m.rerenderKeepingPlace()
 	return m.autoStickers(msg.msgs)
 }

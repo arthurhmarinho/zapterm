@@ -192,7 +192,51 @@ filtro.
   mensagens no disco e leva ao login. Desconectado pelo celular
   (`events.LoggedOut`) também cai no login, com aviso. (M)
 
+## 4. Fotos, status e recursos que faltam (29/11/2026)
+
+- [x] **Foto de perfil sempre atual**: `events.Picture` (a sua chega sem
+  `PictureID`), cache de 6 h que responde na hora e revalida em segundo
+  plano, `EvAvatar` para as TUIs, e limpeza das fotos trocadas há 7 dias.
+- [x] **Fotos de canais**: `GetNewsletterInfo` → `ThreadMeta.Preview` /
+  `Picture` (ponteiro). Só baixa por `DirectPath` absoluto com assinatura
+  (o host quem escolhe é o whatsmeow) ou por HTTPS em `*.whatsapp.net`;
+  fora disso ficam as iniciais. Falta conferir com a conta real.
+- [x] **Status como seção** ("Conversas · Status ●N" no título, `alt+r`):
+  status não vira conversa nem recebe envio por engano (só `status.go`
+  publica), "visto" grava, `EvStatuses`, silenciados (`UserStatusMute`),
+  cores do texto, publicar foto/vídeo com a audiência à vista
+  (`GetStatusPrivacy`), quem viu e apagar o seu.
+- [x] **Dados que se perdiam ou envelheciam**: nomes ao vivo (`Contact`,
+  `PushName`, `BusinessName`), `JoinedGroup`, canais seguidos ou silenciados no
+  celular, linhas de sistema do `GroupInfo`, tipos de mensagem sem desenho
+  (`msgFields`), `UndecryptableMessage` ("aguardando"), aviso de bloqueio
+  temporário e de versão velha. Dois testes de guarda: todo evento e todo
+  campo de `waE2E.Message` do whatsmeow têm destino declarado.
+- [x] **Contatos da agenda na busca** (`GetAllContacts`, sem conversa ainda).
+- [x] **Trocar e tirar a sua foto** na tela Eu (`SetGroupPhoto` com
+  `types.EmptyJID`: o `request.go` omite o target vazio).
+- [x] **Grupo só de admins**: caixa bloqueada com explicação, atualiza com
+  `GroupInfo`.
+- [x] **Notificação de reação** às suas mensagens e **reação cifrada** dos
+  avisos de comunidade (`DecryptReaction`).
+- [x] **Rascunho persiste** entre execuções, um arquivo por conta.
+
+### Pendentes
+- [ ] **Checar permissão em grupos** para fixar, salvar temporária e mudar o
+  prazo das temporárias: o que chega ainda vale sem conferir se quem mandou
+  podia (a checagem de edição e remoção é a `mayChange`).
+- [ ] **Mandar GIF** (já na leva 2: busca via Giphy/Tenor, precisa de chave).
+- [ ] **Grupos em comum** no perfil do contato.
+- [ ] **Filtro `de:`** na busca (mensagens de uma pessoa).
+- [ ] **Lista de bloqueados** na tela Eu.
+- [ ] **Painel de chamadas** (histórico das recebidas e perdidas).
+- [ ] **Perfil comercial** (horário, endereço, catálogo).
+- [ ] **Temporárias por padrão** para conversas novas.
+- [ ] **Silenciar status pelo zapterm** (hoje respeita o do celular).
+
 ## Fora do escopo
+
+- **Curtir ou reagir a status**: a reação poderia ir para a lista toda.
 
 - **Chamadas de voz/vídeo**, compartilhar tela, sala de espera,
   transferir chamada: o whatsmeow só tem a sinalização, não a mídia.
@@ -222,10 +266,10 @@ filtro.
 
 ## Atalhos livres (para não colidir)
 
-Ainda livres: `alt+j alt+k ctrl+l ctrl+y` (`alt+o alt+q alt+t` só
+Ainda livres: `ctrl+l ctrl+y` (`alt+o alt+q alt+t` só
 valem no painel de envio; `ctrl+g` só na galeria). Já tomados desta lista:
 `alt+. alt+s alt+v alt+n alt+z alt+↑ alt+↓ shift+↑ shift+↓ ctrl+↑ alt+x`,
-`alt+g` (central de mídia), `alt+y` (Eu), `alt+r` (status) e `alt+6` (listas).
+`alt+j` e `alt+k` (editar e descartar o que não saiu), `alt+g` (central de mídia), `alt+y` (Eu), `alt+r` (status) e `alt+6` (listas).
 
 Evitar: as teclas de edição da caixa de texto (`ctrl+a b d h k u w`,
 `alt+b u l`, `alt+←/→`), `ctrl+shift+*` e `ctrl+tab` (o kitty pega),

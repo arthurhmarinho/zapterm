@@ -128,16 +128,17 @@ func (d *Daemon) profile(ctx context.Context, chat string) (*ipc.Profile, error)
 // fullPhoto baixa a foto de perfil em tamanho cheio (a da lista é a
 // miniatura) e gera a prévia PNG; fica em cache pelo ID da foto.
 func (d *Daemon) fullPhoto(ctx context.Context, jid types.JID) (*ipc.Media, error) {
-	if jid.Server == types.NewsletterServer {
-		return nil, whatsmeow.ErrProfilePictureNotSet
+	info, err := d.avatars.src.Info(ctx, jid, false, "")
+	if err == nil && info == nil {
+		err = whatsmeow.ErrProfilePictureNotSet
 	}
-	info, err := d.cli.GetProfilePictureInfo(ctx, jid, &whatsmeow.GetProfilePictureParams{})
+	if errors.Is(err, whatsmeow.ErrProfilePictureNotSet) {
+		d.noteFullPhoto(ctx, jid, "")
+	}
 	if err != nil {
 		return nil, err
 	}
-	if info == nil {
-		return nil, whatsmeow.ErrProfilePictureNotSet
-	}
+	d.noteFullPhoto(ctx, jid, info.ID)
 	dir, err := paths.AvatarDir()
 	if err != nil {
 		return nil, err
@@ -148,11 +149,11 @@ func (d *Daemon) fullPhoto(ctx context.Context, jid types.JID) (*ipc.Media, erro
 		md.Width, md.Height = pngSize(md.Preview)
 		return md, nil
 	}
-	if err := d.downloadAvatarRaw(ctx, info.URL, md.Path); err != nil {
+	data, err := d.avatars.src.Get(ctx, jid, info, 10<<20)
+	if err != nil {
 		return nil, err
 	}
-	data, err := os.ReadFile(md.Path)
-	if err != nil {
+	if err := paths.WriteAtomic(md.Path, data); err != nil {
 		return nil, err
 	}
 	if md.Width, md.Height, err = writePreview(data, md.Preview); err != nil {

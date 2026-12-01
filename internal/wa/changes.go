@@ -20,20 +20,19 @@ import (
 func (d *Daemon) onChange(ctx context.Context, e *events.Message, live bool) bool {
 	chat := d.normalize(ctx, e.Info.Chat).String()
 
-	if pm := e.Message.GetProtocolMessage(); pm != nil {
-		target := pm.GetKey().GetID()
-		switch pm.GetType() {
-		case waE2E.ProtocolMessage_REVOKE:
-			d.applyUpdate(chat, target, "revoked", "", false, live)
-		case waE2E.ProtocolMessage_MESSAGE_EDIT:
-			if kind, text := describe(pm.GetEditedMessage()); kind != "" {
-				d.applyUpdate(chat, target, kind, text, true, live)
-			}
-		}
-		return true // mensagem de protocolo nunca aparece sozinha
+	if e.Message.GetProtocolMessage() != nil || e.Message.GetSecretEncryptedMessage() != nil {
+		d.receivedChange(ctx, e, live)
+		return true // mensagem de protocolo (ou edição cifrada) nunca aparece sozinha
 	}
 
-	if r := e.Message.GetReactionMessage(); r != nil {
+	r := e.Message.GetReactionMessage()
+	if enc := e.Message.GetEncReactionMessage(); enc != nil {
+		// Avisos de comunidade: a reação vem cifrada com o segredo da mensagem.
+		if r = d.openReaction(ctx, e); r == nil {
+			return true
+		}
+	}
+	if r != nil {
 		sender := d.normalize(ctx, e.Info.Sender).String()
 		if e.Info.IsFromMe {
 			sender = d.me()
@@ -47,12 +46,34 @@ func (d *Daemon) onChange(ctx context.Context, e *events.Message, live bool) boo
 			d.log.Error("gravando reação", "err", err)
 		} else if live {
 			d.pushUpdate(chat, target)
+			if !e.Info.IsFromMe && r.GetText() != "" {
+				go d.notifyReaction(chat, target, sender, e.Info.PushName, r.GetText())
+			}
 		}
 		return true
 	}
 	return false
 }
 
+// openReaction decifra a reação de um grupo de avisos; nil se não deu (sem o
+// segredo da mensagem, por exemplo).
+func (d *Daemon) openReaction(ctx context.Context, e *events.Message) *waE2E.ReactionMessage {
+	dec := d.decReactFn
+	if dec == nil {
+		dec = d.cli.DecryptReaction
+	}
+	r, err := dec(ctx, e)
+	if err != nil {
+		d.log.Debug("reação cifrada", "err", err)
+		return nil
+	}
+	if r.GetKey() == nil {
+		r.Key = e.Message.GetEncReactionMessage().GetTargetMessageKey()
+	}
+	return r
+}
+
+// applyUpdate muda uma linha do próprio zapterm (a da chamada).
 func (d *Daemon) applyUpdate(chat, id, kind, text string, edited, live bool) {
 	ok, err := d.st.UpdateMessage(chat, id, kind, text, edited)
 	if err != nil {
@@ -60,8 +81,7 @@ func (d *Daemon) applyUpdate(chat, id, kind, text string, edited, live bool) {
 		return
 	}
 	if ok && live {
-		d.pushUpdate(chat, id)
-		d.pushChat(chat)
+		d.pushChanged(chat, id)
 	}
 }
 
@@ -157,7 +177,7 @@ func (d *Daemon) react(ctx context.Context, chat, msgID, emoji string) error {
 			return err
 		}
 	}
-	if _, err := d.cli.SendMessage(ctx, chatJID, d.cli.BuildReaction(chatJID, sender, msgID, emoji)); err != nil {
+	if _, err := d.sendMessage(ctx, chatJID, d.cli.BuildReaction(chatJID, sender, msgID, emoji)); err != nil {
 		return err
 	}
 	if err := d.st.SetReaction(chat, msgID, d.me(), emoji, time.Now().UnixMilli()); err != nil {

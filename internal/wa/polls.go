@@ -136,7 +136,7 @@ func (d *Daemon) pollVote(ctx context.Context, chat, msgID string, options []str
 		}
 		return fmt.Errorf("montando o voto: %w", err)
 	}
-	if _, err := d.cli.SendMessage(ctx, jid, msg); err != nil {
+	if _, err := d.sendMessage(ctx, jid, msg); err != nil {
 		return err
 	}
 	if _, err := d.st.SetPollVote(chat, msgID, d.me(), hexHashes(whatsmeow.HashPollOptions(options)), time.Now().UnixMilli()); err != nil {

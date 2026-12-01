@@ -5,7 +5,13 @@
 //	{"id":1,"op":"chats"}
 package ipc
 
-import "encoding/json"
+import (
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"regexp"
+	"strings"
+)
 
 // ProtoVersion sobe quando o protocolo muda de um jeito que TUI e daemon de
 // versões diferentes não entendem.
@@ -37,6 +43,8 @@ const (
 	OpSendEvent   = "send_event"   // evento: Text nome, Before início (unix ms), Options [descrição, local]
 	OpSendContact = "send_contact" // contato: Msg o JID da pessoa, Text o nome
 	OpAmAdmin     = "am_admin"     // você é admin do grupo Chat? (bool)
+	OpGroupState  = "group_state"  // o grupo Chat é só de admins? você é um? (GroupState)
+	OpContacts    = "contacts"     // quem está na agenda e não tem conversa ([]Chat)
 	OpGroupByLink = "group_link"   // dados do grupo de um link de convite (Text); GroupPreview
 	OpJoinLink    = "join_link"    // entra no grupo do link (Text); devolve o JID
 	OpGroupMember = "group_member" // Text "promote|demote|remove" no participante Msg (JID cru) do grupo Chat
@@ -69,13 +77,16 @@ const (
 	OpNewChannel  = "new_channel"  // cria o canal Text com a descrição Options[0]; devolve o JID
 	OpStatuses    = "statuses"     // status das últimas 24 h ([]Message, do mais antigo ao mais novo)
 	OpViewStatus  = "view_status"  // marca como vistos os status Options de Chat (quem postou)
-	OpPostStatus  = "post_status"  // publica o status de texto Text
+	OpPostStatus  = "post_status"  // publica o status de texto Text, ou a foto/vídeo MP4 em Path com a legenda Text
+	OpAudience    = "audience"     // quem vai ver o que você publicar no status (Audience)
+	OpDelStatus   = "del_status"   // apaga para todos o seu status Msg
 	OpEventRSVP   = "event_rsvp"   // responde ao evento Msg do Chat: Text going, maybe ou not_going
 	OpSubGroups   = "sub_groups"   // grupos da comunidade do grupo Chat ([]SubGroup)
 	OpLists       = "lists"        // listas do celular ([]List)
 	OpMe          = "me"           // seu nome, número, recado e privacidade (Me)
-	OpSetMe       = "set_me"       // Text "name", "about" ou "privacy:<tipo>"; Options[0] o valor novo
+	OpSetMe       = "set_me"       // Text "name", "about", "photo" (arquivo; "" tira) ou "privacy:<tipo>"; Options[0] o valor novo
 	OpLogout      = "logout"       // desconecta este computador do WhatsApp (some de Aparelhos conectados) e encerra o daemon; as mensagens ficam
+	OpSentCheck   = "sent_check"   // quais dos IDs em Options já são mensagens suas no Chat ([]string)
 	OpPairPhone   = "pair_phone"   // sem sessão: pede o código de 8 letras para o número Text (só dígitos); devolve o código
 )
 
@@ -89,8 +100,22 @@ const (
 	EvPresence = "presence" // digitando, gravando, online, visto por último
 	EvOpen     = "open"     // abra este chat (clique na notificação)
 	EvPins     = "pins"     // mudaram as fixadas do chat (Data: o JID)
+	EvAvatar   = "avatar"   // foto de perfil mudou (AvatarChange): peça de novo
+	EvStatuses = "statuses" // os status mudaram: recarregue (OpStatuses)
+	EvNames    = "names"    // nomes que podem ter mudado (Data: JID → nome)
+	EvGroup    = "group"    // participantes ou ajustes do grupo mudaram (Data: o JID)
+	EvMe       = "me"       // a sua privacidade mudou em outro aparelho
+	EvOutbox   = "outbox"   // um envio não saiu e ficou no outbox da conta (Data: o JID): leia de novo
 	EvCleared  = "cleared"  // conversa limpa (Data: o JID): recarregue as mensagens
 )
+
+// Audience é quem vai ver um status seu, como escolhido no celular. Kind:
+// contacts (todos), blacklist (todos menos Excluded) ou whitelist (só Count).
+type Audience struct {
+	Kind     string `json:"kind"`
+	Count    int    `json:"count"` // quantas pessoas recebem
+	Excluded int    `json:"excluded,omitempty"`
+}
 
 // Hello é a resposta de OpHello.
 type Hello struct {
@@ -126,7 +151,37 @@ type Request struct {
 	Options []string `json:"options,omitempty"`
 	// Paths são os arquivos de um álbum (OpSendAlbum).
 	Paths []string `json:"paths,omitempty"`
+	// MsgID é o ID que a mensagem terá no WhatsApp (NewMsgID): pedir de novo
+	// com o mesmo não manda duas vezes. "" = o daemon escolhe. No álbum é o do
+	// cabeçalho, e MsgIDs traz um por arquivo.
+	MsgID  string   `json:"msg_id,omitempty"`
+	MsgIDs []string `json:"msg_ids,omitempty"`
 }
+
+// Operações que aceitam MsgID.
+func TakesMsgID(op string) bool {
+	switch op {
+	case OpSend, OpSendFile, OpSendImage, OpSendAudio, OpSendSticker, OpSendContact, OpSendPoll, OpSendEvent, OpSendAlbum:
+		return true
+	}
+	return false
+}
+
+// O formato dos IDs do WhatsApp Web (o mesmo que o whatsmeow gera).
+var msgIDRe = regexp.MustCompile(`^3EB0[0-9A-F]{18}$`)
+
+// NewMsgID sorteia um ID de mensagem.
+func NewMsgID() string {
+	b := make([]byte, 9)
+	rand.Read(b)
+	return "3EB0" + strings.ToUpper(hex.EncodeToString(b))
+}
+
+func ValidMsgID(id string) bool { return msgIDRe.MatchString(id) }
+
+// UnconfirmedPrefix começa o erro de um envio que pode ter saído (o WhatsApp
+// não respondeu a tempo, a conexão caiu no meio).
+const UnconfirmedPrefix = "não confirmada: "
 
 // Sticker é uma figurinha do seletor: a mensagem de onde ela veio e a
 // prévia já baixada.
@@ -199,6 +254,12 @@ type Chat struct {
 	CommunityAnnounce bool   `json:"community_announce,omitempty"`
 }
 
+// AvatarChange diz de quem a foto mudou: o número e o LID da pessoa, quando
+// os dois são conhecidos, ou o JID do grupo ou canal.
+type AvatarChange struct {
+	JIDs []string `json:"jids"`
+}
+
 // Channel é um canal do diretório.
 type Channel struct {
 	JID         string `json:"jid"`
@@ -234,7 +295,7 @@ type Message struct {
 	SenderName string `json:"sender_name"`
 	FromMe     bool   `json:"from_me"`
 	TS         int64  `json:"ts"`   // unix ms
-	Kind       string `json:"kind"` // text, image, audio, video, document, sticker, other
+	Kind       string `json:"kind"` // text, image, audio, video, document, sticker, other, revoked, KindSystem, KindWaiting
 	Text       string `json:"text"`
 	Quote      *Quote `json:"quote,omitempty"` // mensagem citada, se for resposta
 	Media      *Media `json:"media,omitempty"` // mídia já baixada, se houver
@@ -263,13 +324,27 @@ type Message struct {
 	Forwarded bool `json:"forwarded,omitempty"`
 	// Transcript: transcrição local do áudio (whisper.cpp), se já feita.
 	Transcript string `json:"transcript,omitempty"`
+	// Status (stories): as cores do de texto (ARGB; 0 = sem), quantas
+	// pessoas viram o seu e se os de quem postou estão silenciados.
+	BgArgb      uint32 `json:"bg_argb,omitempty"`
+	TextArgb    uint32 `json:"text_argb,omitempty"`
+	Views       int    `json:"views,omitempty"`
+	StatusMuted bool   `json:"status_muted,omitempty"`
 	// Card: contato, localização, evento, enquete ou prévia de link,
 	// montado a partir do protobuf original.
 	Card *Card `json:"card,omitempty"`
 }
 
+const (
+	// KindSystem: linha do próprio zapterm (entrou, saiu, virou admin…), não é
+	// uma mensagem: não dá para responder, reagir, encaminhar nem apagar.
+	KindSystem = "system"
+	// KindWaiting: a mensagem chegou mas ainda não deu para decifrar.
+	KindWaiting = "waiting"
+)
+
 // Card é o conteúdo estruturado de uma mensagem que não é só texto ou
-// mídia. Type: contact, location, event, poll, link.
+// mídia. Type: contact, location, event, poll, link, invite.
 type Card struct {
 	Type  string   `json:"type"`
 	Title string   `json:"title"`
@@ -343,6 +418,12 @@ type Profile struct {
 	Note        string          `json:"note,omitempty"`   // aviso (ex.: saiu do grupo)
 	IAmAdmin    bool            `json:"i_am_admin,omitempty"`
 	Group       *GroupSettings  `json:"group,omitempty"`
+}
+
+// GroupState: se dá para escrever no grupo.
+type GroupState struct {
+	Announce bool `json:"announce,omitempty"` // só admins mandam mensagem
+	Admin    bool `json:"admin,omitempty"`    // você é admin
 }
 
 // GroupSettings: as permissões do grupo, para o menu de admin.
@@ -432,6 +513,8 @@ type Status struct {
 	State string `json:"state"` // connecting, pairing, online, offline, logged_out
 	Me    string `json:"me,omitempty"`
 	Name  string `json:"name,omitempty"` // seu nome de perfil
+	// Note: aviso fixo da conta (número bloqueado por um tempo, versão velha).
+	Note string `json:"note,omitempty"`
 	// Pair: o que a tela de login mostra (só com State "pairing").
 	Pair *PairInfo `json:"pair,omitempty"`
 }

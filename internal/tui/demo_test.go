@@ -36,6 +36,7 @@ func TestTelaDemo(t *testing.T) {
 	m.imgs.enabled = false
 	m.Update(tea.WindowSizeMsg{Width: 120, Height: 36})
 	m.Update(m.loadChats()())
+	comContaDemo(t, m)
 	m.Update(m.loadStatus()())
 	c := m.list[0]
 	m.active, m.activeChat, m.focus = c.JID, c, paneChat
@@ -69,6 +70,7 @@ func TestAcoesNaMensagem(t *testing.T) {
 	m.imgs.enabled = false
 	m.Update(tea.WindowSizeMsg{Width: 120, Height: 36})
 	m.Update(m.loadChats()())
+	comContaDemo(t, m)
 	c := m.list[0]
 	m.active, m.activeChat, m.focus = c.JID, c, paneChat
 	m.layout()
@@ -158,6 +160,7 @@ func TestMencaoEmGrupo(t *testing.T) {
 	m.imgs.enabled = false
 	m.Update(tea.WindowSizeMsg{Width: 120, Height: 36})
 	m.Update(m.loadChats()())
+	comContaDemo(t, m)
 	g, _ := m.chatByJID("120000000000000001@g.us")
 	m.active, m.activeChat, m.focus = g.JID, g, paneChat
 	m.layout()
@@ -224,6 +227,7 @@ func TestMenuDoChat(t *testing.T) {
 	m.imgs.enabled = false
 	m.Update(tea.WindowSizeMsg{Width: 120, Height: 36})
 	m.Update(m.loadChats()())
+	comContaDemo(t, m)
 	if !m.list[0].Pinned {
 		t.Fatal("a primeira da demonstração devia estar fixada")
 	}
@@ -258,6 +262,7 @@ func TestBuscaNoTexto(t *testing.T) {
 	m.imgs.enabled = false
 	m.Update(tea.WindowSizeMsg{Width: 120, Height: 36})
 	m.Update(m.loadChats()())
+	comContaDemo(t, m)
 	m.Update(tea.KeyPressMsg{Code: 'p', Mod: tea.ModCtrl})
 	for _, r := range "endere" {
 		m.Update(tea.KeyPressMsg{Code: r, Text: string(r)})
@@ -298,6 +303,7 @@ func TestPerfil(t *testing.T) {
 	m.imgs.enabled = false
 	m.Update(tea.WindowSizeMsg{Width: 120, Height: 40})
 	m.Update(m.loadChats()())
+	comContaDemo(t, m)
 	g, _ := m.chatByJID("120000000000000001@g.us")
 	m.active, m.activeChat, m.focus = g.JID, g, paneChat
 	m.layout()
@@ -348,6 +354,7 @@ func TestAtalhoTrocadoPeloConfig(t *testing.T) {
 	m.imgs.enabled = false
 	m.Update(tea.WindowSizeMsg{Width: 120, Height: 36})
 	m.Update(m.loadChats()())
+	comContaDemo(t, m)
 	c := m.list[0]
 	m.active, m.activeChat, m.focus = c.JID, c, paneChat
 	m.layout()
@@ -383,6 +390,7 @@ func TestRascunhoPorConversa(t *testing.T) {
 	m.imgs.enabled = false
 	m.Update(tea.WindowSizeMsg{Width: 120, Height: 36})
 	m.Update(m.loadChats()())
+	comContaDemo(t, m)
 	a, b := m.list[0], m.list[1]
 	runCmd(m, m.open(a))
 	m.input.SetValue("meio escrito")
@@ -419,6 +427,7 @@ func TestCartoes(t *testing.T) {
 	m.imgs.enabled = false
 	m.Update(tea.WindowSizeMsg{Width: 140, Height: 70})
 	m.Update(m.loadChats()())
+	comContaDemo(t, m)
 	var trilha ipc.Chat
 	for _, c := range m.chats {
 		if strings.HasPrefix(c.Name, "Trilha") {
@@ -454,6 +463,7 @@ func TestGaleria(t *testing.T) {
 	m.imgs.enabled = false
 	m.Update(tea.WindowSizeMsg{Width: 140, Height: 40})
 	m.Update(m.loadChats()())
+	comContaDemo(t, m)
 	runCmd(m, m.open(m.chatFor("5511900000001@s.whatsapp.net", "Marina")))
 	runCmd(m, m.openProfile())
 	runCmd(m, m.keyProfile("enter"))
@@ -494,6 +504,7 @@ func TestVotarNaEnquete(t *testing.T) {
 	m.imgs.enabled = false
 	m.Update(tea.WindowSizeMsg{Width: 140, Height: 70})
 	m.Update(m.loadChats()())
+	comContaDemo(t, m)
 	runCmd(m, m.open(m.chatFor("120000000000000001@g.us", "Trilha")))
 	idx := -1
 	for i, x := range m.msgs {
@@ -545,6 +556,7 @@ func TestNavegacao(t *testing.T) {
 	m.imgs.enabled = false
 	m.Update(tea.WindowSizeMsg{Width: 140, Height: 70})
 	m.Update(m.loadChats()())
+	comContaDemo(t, m)
 
 	// Divisor: 4 não lidas na trilha → antes da t5 (t3 é sua e não conta).
 	var trilha ipc.Chat
@@ -614,6 +626,7 @@ func TestEditarUltima(t *testing.T) {
 	m.imgs.enabled = false
 	m.Update(tea.WindowSizeMsg{Width: 120, Height: 40})
 	m.Update(m.loadChats()())
+	comContaDemo(t, m)
 	runCmd(m, m.open(m.chatFor("5511900000001@s.whatsapp.net", "Marina")))
 	runCmd(m, m.editLast())
 	if m.editing == nil || m.editing.ID != "m7" || m.input.Value() != "fechado, te vejo lá!" {
@@ -637,6 +650,7 @@ func TestResponderEmPrivado(t *testing.T) {
 	m.imgs.enabled = false
 	m.Update(tea.WindowSizeMsg{Width: 120, Height: 40})
 	m.Update(m.loadChats()())
+	comContaDemo(t, m)
 	const grupo = "120000000000000001@g.us"
 	runCmd(m, m.open(m.chatFor(grupo, "Trilha")))
 	for i, x := range m.msgs {
@@ -652,7 +666,7 @@ func TestResponderEmPrivado(t *testing.T) {
 	if m.active == grupo || m.replyTo == nil || m.replyTo.ID != "t1" {
 		t.Fatalf("ativo %q, resposta %+v", m.active, m.replyTo)
 	}
-	if got := m.replyRef(); got != grupo+"|t1" {
+	if got := replyRefFor(m.replyTo, m.active); got != grupo+"|t1" {
 		t.Fatalf("referência %q", got)
 	}
 }
@@ -673,6 +687,7 @@ func TestFavoritas(t *testing.T) {
 	m.imgs.enabled = false
 	m.Update(tea.WindowSizeMsg{Width: 140, Height: 40})
 	m.Update(m.loadChats()())
+	comContaDemo(t, m)
 	runCmd(m, m.open(m.chatFor("5511900000001@s.whatsapp.net", "Marina")))
 	for i, x := range m.msgs {
 		if x.ID == "m3" {
@@ -713,6 +728,7 @@ func TestFixarMensagem(t *testing.T) {
 	m.imgs.enabled = false
 	m.Update(tea.WindowSizeMsg{Width: 140, Height: 40})
 	m.Update(m.loadChats()())
+	comContaDemo(t, m)
 	chat := "5511900000001@s.whatsapp.net"
 	runCmd(m, m.open(m.chatFor(chat, "Marina")))
 	for i, x := range m.msgs {
@@ -766,6 +782,7 @@ func TestDadosDaMensagem(t *testing.T) {
 	m.imgs.enabled = false
 	m.Update(tea.WindowSizeMsg{Width: 140, Height: 40})
 	m.Update(m.loadChats()())
+	comContaDemo(t, m)
 	runCmd(m, m.open(m.chatFor("5511900000001@s.whatsapp.net", "Marina")))
 	runCmd(m, m.openMsgInfo(m.msgs[len(m.msgs)-1]))
 	screen := ansi.Strip(m.View().Content)
@@ -796,6 +813,7 @@ func TestSelecaoEEncaminharParaVarios(t *testing.T) {
 	m.imgs.enabled = false
 	m.Update(tea.WindowSizeMsg{Width: 140, Height: 40})
 	m.Update(m.loadChats()())
+	comContaDemo(t, m)
 	runCmd(m, m.open(m.chatFor("5511900000001@s.whatsapp.net", "Marina")))
 	shift := func(code rune) { m.Update(tea.KeyPressMsg{Code: code, Mod: tea.ModShift}) }
 	shift(tea.KeyUp)
@@ -845,6 +863,7 @@ func TestMenuDoChatNovasOpcoes(t *testing.T) {
 	m.imgs.enabled = false
 	m.Update(tea.WindowSizeMsg{Width: 140, Height: 40})
 	m.Update(m.loadChats()())
+	comContaDemo(t, m)
 	bia, _ := m.chatByJID("5511900000003@s.whatsapp.net")
 	m.openChatMenu(bia)
 	pick := func(label string) {
@@ -898,6 +917,7 @@ func TestParticipanteNoPerfil(t *testing.T) {
 	m.imgs.enabled = false
 	m.Update(tea.WindowSizeMsg{Width: 140, Height: 50})
 	m.Update(m.loadChats()())
+	comContaDemo(t, m)
 	runCmd(m, m.open(m.chatFor("120000000000000001@g.us", "Trilha")))
 	runCmd(m, m.openProfile())
 	runCmd(m, m.keyProfile("down"))
@@ -942,6 +962,7 @@ func TestCriarEnqueteEventoContato(t *testing.T) {
 	m.imgs.enabled = false
 	m.Update(tea.WindowSizeMsg{Width: 140, Height: 40})
 	m.Update(m.loadChats()())
+	comContaDemo(t, m)
 	const chat = "120000000000000001@g.us"
 	runCmd(m, m.open(m.chatFor(chat, "Trilha")))
 	typeText := func(s string) {
@@ -1029,6 +1050,7 @@ func TestAdminConversaELinkDeConvite(t *testing.T) {
 	m.imgs.enabled = false
 	m.Update(tea.WindowSizeMsg{Width: 140, Height: 40})
 	m.Update(m.loadChats()())
+	comContaDemo(t, m)
 	const grupo = "120000000000000001@g.us"
 	runCmd(m, m.open(m.chatFor(grupo, "Trilha")))
 	if !m.admins[grupo] {
@@ -1109,6 +1131,7 @@ func TestMencionarTodos(t *testing.T) {
 	m.imgs.enabled = false
 	m.Update(tea.WindowSizeMsg{Width: 120, Height: 36})
 	m.Update(m.loadChats()())
+	comContaDemo(t, m)
 	runCmd(m, m.open(m.chatFor("120000000000000001@g.us", "Trilha")))
 	typ := func(s string) {
 		for _, r := range s {
@@ -1147,6 +1170,7 @@ func TestEnterQuebraLinha(t *testing.T) {
 	m.imgs.enabled = false
 	m.Update(tea.WindowSizeMsg{Width: 120, Height: 36})
 	m.Update(m.loadChats()())
+	comContaDemo(t, m)
 	runCmd(m, m.open(m.chatFor("5511900000001@s.whatsapp.net", "Marina")))
 	for _, r := range "oi" {
 		m.Update(tea.KeyPressMsg{Code: r, Text: string(r)})
@@ -1178,6 +1202,7 @@ func TestCentralDeMidia(t *testing.T) {
 	m.imgs.enabled = false
 	m.Update(tea.WindowSizeMsg{Width: 140, Height: 40})
 	m.Update(m.loadChats()())
+	comContaDemo(t, m)
 	// Sem chat aberto: alt+g abre a galeria de todas as conversas.
 	runCmd(m, m.onKey(tea.KeyPressMsg{Code: 'g', Mod: tea.ModAlt}))
 	if m.gallery == nil || !m.gallery.all() || !m.galleryShown() {
@@ -1220,6 +1245,7 @@ func abreEu(t *testing.T) (*model, *ipc.Server) {
 	m.imgs.enabled = false
 	m.Update(tea.WindowSizeMsg{Width: 140, Height: 40})
 	m.Update(m.loadChats()())
+	comContaDemo(t, m)
 	m.Update(m.loadStatus()())
 	runCmd(m, m.onKey(tea.KeyPressMsg{Code: 'y', Mod: tea.ModAlt}))
 	return m, srv
@@ -1273,12 +1299,12 @@ func TestTelaEu(t *testing.T) {
 	for i := 0; i < 10; i++ {
 		key(tea.KeyDown)
 	}
-	if m.meSel != 6 {
-		t.Fatalf("↓ parou em %d, esperava o último (6)", m.meSel)
+	if m.meSel != 7 {
+		t.Fatalf("↓ parou em %d, esperava o último (7)", m.meSel)
 	}
 
 	// Privacidade abre o menu com as 7 configurações; Visto por último → Ninguém.
-	m.meSel = 2
+	m.meSel = 3
 	key(tea.KeyEnter)
 	if m.popup == nil || len(m.popup.opts) != len(privacyItems) || len(m.popup.opts) != 7 {
 		t.Fatalf("menu de privacidade: %+v", m.popup)
@@ -1291,7 +1317,7 @@ func TestTelaEu(t *testing.T) {
 		t.Fatalf("submenu: %+v", m.popup)
 	}
 	runCmd(m, m.keyPopup("3"))
-	m.meSel = 2
+	m.meSel = 3
 	key(tea.KeyEnter)
 	if !strings.Contains(eu(m), "Visto por último: Ninguém") {
 		t.Error("a privacidade não mudou")
@@ -1341,7 +1367,7 @@ func TestTelaEuPeloCliqueNoTopo(t *testing.T) {
 	}
 	_ = eu(m) // desenha uma vez para saber onde estão os itens
 	// Clique em "Novo canal" abre o formulário.
-	runCmd(m, m.onClick(tea.MouseClickMsg{X: g.chatX + 8, Y: m.meItemsY + 4, Button: tea.MouseLeft}))
+	runCmd(m, m.onClick(tea.MouseClickMsg{X: g.chatX + 8, Y: m.meItemsY + 5, Button: tea.MouseLeft}))
 	if m.form == nil || m.form.title != "Novo canal" {
 		t.Fatalf("clique em Novo canal: meSel %d form %v", m.meSel, m.form)
 	}
@@ -1355,14 +1381,14 @@ func TestTelaEuPeloCliqueNoTopo(t *testing.T) {
 
 func TestEuAbreExplorarCanaisENovoGrupo(t *testing.T) {
 	m, _ := abreEu(t)
-	m.meSel = 5 // Explorar canais
+	m.meSel = 6 // Explorar canais
 	runCmd(m, m.onKey(tea.KeyPressMsg{Code: tea.KeyEnter}))
 	if m.meOpen || m.chans == nil {
 		t.Fatalf("Explorar canais: meOpen %v chans %v", m.meOpen, m.chans)
 	}
 	m.chans = nil
 	runCmd(m, m.onKey(tea.KeyPressMsg{Code: 'y', Mod: tea.ModAlt}))
-	m.meSel = 3 // Novo grupo
+	m.meSel = 4 // Novo grupo
 	runCmd(m, m.onKey(tea.KeyPressMsg{Code: tea.KeyEnter}))
 	if m.meOpen || m.newGroup == nil || !m.searching {
 		t.Fatal("Novo grupo não abriu a escolha das pessoas")
@@ -1372,7 +1398,7 @@ func TestEuAbreExplorarCanaisENovoGrupo(t *testing.T) {
 func TestDesconectarPelaTelaEu(t *testing.T) {
 	m, srv := abreEu(t)
 	key := func(c rune) { runCmd(m, m.onKey(tea.KeyPressMsg{Code: c})) }
-	m.meSel = 6
+	m.meSel = 7
 	key(tea.KeyEnter)
 	if m.popup == nil || !strings.Contains(m.popup.title, "Desconectar este computador?") ||
 		!strings.Contains(m.popup.title, "As mensagens ficam guardadas aqui.") {
@@ -1390,7 +1416,7 @@ func TestDesconectarPelaTelaEu(t *testing.T) {
 		t.Fatalf("o padrão devia ser Cancelar: %+v", got)
 	}
 	// Confirmando, o daemon recebe OpLogout.
-	m.meSel = 6
+	m.meSel = 7
 	key(tea.KeyEnter)
 	runCmd(m, m.keyPopup("1"))
 	if got := demo.LastSent(srv); got.Op != ipc.OpLogout {
@@ -1438,10 +1464,11 @@ func TestCriarEAdministrarGrupo(t *testing.T) {
 	m.imgs.enabled = false
 	m.Update(tea.WindowSizeMsg{Width: 140, Height: 40})
 	m.Update(m.loadChats()())
+	comContaDemo(t, m)
 
 	// Eu → Novo grupo: marca Marina e Diego, alt+enter, nome, enter.
 	runCmd(m, m.onKey(tea.KeyPressMsg{Code: 'y', Mod: tea.ModAlt}))
-	m.meSel = 3
+	m.meSel = 4
 	runCmd(m, m.onKey(tea.KeyPressMsg{Code: tea.KeyEnter}))
 	if m.newGroup == nil || !m.searching {
 		t.Fatal("Novo grupo não abriu a escolha das pessoas")
@@ -1521,6 +1548,7 @@ func TestListasDoCelular(t *testing.T) {
 	m.imgs.enabled = false
 	m.Update(tea.WindowSizeMsg{Width: 140, Height: 40})
 	m.Update(m.loadChats()())
+	comContaDemo(t, m)
 	runCmd(m, m.onKey(tea.KeyPressMsg{Code: '6', Mod: tea.ModAlt}))
 	if m.popup == nil || m.popup.title != "Listas" || m.popup.opts[0].label != "Favoritas (1)" {
 		t.Fatalf("alt+6: %+v", m.popup)
@@ -1565,6 +1593,7 @@ func TestComunidade(t *testing.T) {
 	m.imgs.enabled = false
 	m.Update(tea.WindowSizeMsg{Width: 140, Height: 40})
 	m.Update(m.loadChats()())
+	comContaDemo(t, m)
 	if !strings.Contains(ansi.Strip(m.View().Content), "Letras › Clube do livro") {
 		t.Error("a lista não mostra a comunidade")
 	}
@@ -1613,6 +1642,7 @@ func TestResponderEvento(t *testing.T) {
 	m.imgs.enabled = false
 	m.Update(tea.WindowSizeMsg{Width: 140, Height: 70})
 	m.Update(m.loadChats()())
+	comContaDemo(t, m)
 	runCmd(m, m.open(m.chatFor("120000000000000001@g.us", "Trilha")))
 	idx := slices.IndexFunc(m.msgs, func(x ipc.Message) bool { return x.ID == "t5" })
 	if idx < 0 {
@@ -1647,12 +1677,13 @@ func TestStatus(t *testing.T) {
 	m.imgs.enabled = false
 	m.Update(tea.WindowSizeMsg{Width: 140, Height: 40})
 	m.Update(m.loadChats()())
+	comContaDemo(t, m)
 	runCmd(m, m.onKey(tea.KeyPressMsg{Code: 'r', Mod: tea.ModAlt}))
-	if m.stories == nil || len(m.stories.groups) != 2 || m.stories.groups[0].name != "Marina Alves" {
+	if m.stories == nil || len(m.stories.groups) != 5 || m.stories.groups[1].name != "Marina Alves" || m.stories.sel != 1 {
 		t.Fatalf("status: %+v", m.stories)
 	}
 	screen := ansi.Strip(m.View().Content)
-	for _, want := range []string{"Status", "Marina Alves", "2 novo(s)", "Vistos", "Diego Rocha"} {
+	for _, want := range []string{"Status", "Marina Alves", "2 novos", "Meu status", "Recentes", "Vistos", "Diego Rocha", "Silenciados", "Status ●2"} {
 		if !strings.Contains(screen, want) {
 			t.Errorf("faltou %q", want)
 		}
@@ -1663,8 +1694,8 @@ func TestStatus(t *testing.T) {
 		t.Error("não mostrou o status de texto")
 	}
 	runCmd(m, m.keyStatus("right"))
-	if m.stories.idx != 1 || m.stories.groups[0].unseen != 0 {
-		t.Fatalf("depois de ver os dois: idx %d, não vistos %d", m.stories.idx, m.stories.groups[0].unseen)
+	if m.stories.idx != 1 || m.stories.groups[1].unseen != 0 {
+		t.Fatalf("depois de ver os dois: idx %d, não vistos %d", m.stories.idx, m.stories.groups[1].unseen)
 	}
 	// r responde no privado, citando o status.
 	runCmd(m, m.keyStatus("r"))
@@ -1686,6 +1717,14 @@ func TestStatus(t *testing.T) {
 	runCmd(m, m.keyStatus("n"))
 	m.form.fields[0].in.SetValue("no terminal")
 	runCmd(m, m.keyForm(tea.KeyPressMsg{Code: tea.KeyEnter}))
+	// Antes de publicar, mostra quem vai ver; o padrão é cancelar.
+	if m.popup == nil || m.popup.sel != 1 || !strings.Contains(m.popup.title, "todos os seus contatos (4 pessoas)") {
+		t.Fatalf("confirmação: %+v", m.popup)
+	}
+	if got := demo.LastSent(srv); got.Op == ipc.OpPostStatus {
+		t.Fatal("publicou sem confirmar")
+	}
+	runCmd(m, m.keyPopup("1"))
 	if got := demo.LastSent(srv); got.Op != ipc.OpPostStatus || got.Text != "no terminal" {
 		t.Fatalf("publicar: %+v", got)
 	}
@@ -1707,6 +1746,7 @@ func TestExplorarCanais(t *testing.T) {
 	m.imgs.enabled = false
 	m.Update(tea.WindowSizeMsg{Width: 140, Height: 40})
 	m.Update(m.loadChats()())
+	comContaDemo(t, m)
 	key := func(k tea.KeyPressMsg) { runCmd(m, m.onKey(k)) }
 	key(tea.KeyPressMsg{Code: 'y', Mod: tea.ModAlt}) // Eu → Explorar canais
 	idx := slices.IndexFunc(m.meItems(), func(it meItem) bool { return it.label == "Explorar canais" })
@@ -1751,6 +1791,7 @@ func TestTranscrever(t *testing.T) {
 	m.imgs.enabled = false
 	m.Update(tea.WindowSizeMsg{Width: 140, Height: 70})
 	m.Update(m.loadChats()())
+	comContaDemo(t, m)
 	const trilha = "120000000000000001@g.us"
 	runCmd(m, m.open(m.chatFor(trilha, "Trilha")))
 	m.msgSel = slices.IndexFunc(m.msgs, func(x ipc.Message) bool { return x.ID == "t4" })
@@ -1782,6 +1823,7 @@ func TestLoginPelaTUI(t *testing.T) {
 	m.imgs.enabled = false
 	m.Update(tea.WindowSizeMsg{Width: 140, Height: 50})
 	m.Update(m.loadChats()())
+	comContaDemo(t, m)
 	m.Update(m.loadStatus()()) // o status do daemon sem sessão
 
 	if m.status != "pairing" || m.pair == nil || m.pair.QR == "" {

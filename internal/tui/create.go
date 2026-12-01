@@ -10,6 +10,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/arthurhmarinho/zapterm/internal/ipc"
+	"github.com/arthurhmarinho/zapterm/internal/outbox"
 )
 
 // Criar coisas: o clipe (alt+f) vira um menu e os comandos "/" no começo
@@ -143,7 +144,11 @@ func (m *model) newField(label, placeholder string) formField {
 	in := tea.New()
 	in.Prompt = ""
 	in.Placeholder = placeholder
-	in.SetWidth(max(10, m.geom().chatW-24))
+	w := m.geom0chatW()
+	if m.formFloats() {
+		w = m.floatW()
+	}
+	in.SetWidth(max(10, w-24))
 	return formField{label: label, in: in}
 }
 
@@ -151,11 +156,22 @@ func (m *model) openPollForm() bt.Cmd {
 	if m.active == "" {
 		return nil
 	}
-	f := &form{title: "Nova enquete", poll: true, fields: []formField{
-		m.newField("Pergunta", "o que você quer perguntar?"),
-		m.newField("Opção 1", ""), m.newField("Opção 2", ""),
+	return m.pollForm(ipc.Request{Chat: m.active, Seconds: 1})
+}
+
+// pollForm abre o formulário da enquete, preenchido com o pedido.
+func (m *model) pollForm(req ipc.Request) bt.Cmd {
+	f := &form{title: "Nova enquete", poll: true, multi: req.Seconds == 0, fields: []formField{
+		m.filledField("Pergunta", "o que você quer perguntar?", req.Text),
 	}}
-	chat := m.active
+	for i := range max(2, len(req.Options)) {
+		v := ""
+		if i < len(req.Options) {
+			v = req.Options[i]
+		}
+		f.fields = append(f.fields, m.filledField(fmt.Sprintf("Opção %d", i+1), "", v))
+	}
+	chat := req.Chat
 	f.submit = func(f *form) bt.Cmd {
 		var opts []string
 		for _, x := range f.fields[1:] {
@@ -167,24 +183,54 @@ func (m *model) openPollForm() bt.Cmd {
 		if f.multi {
 			single = 0
 		}
-		return m.send(ipc.Request{Op: ipc.OpSendPoll, Chat: chat, Text: f.fields[0].in.Value(), Options: opts, Seconds: single})
+		q := f.fields[0].in.Value()
+		return m.queueForm(f, outbox.Item{Kind: "other", Label: "[enquete: " + q + "]",
+			Req: ipc.Request{Op: ipc.OpSendPoll, Chat: chat, Text: q, Options: opts, Seconds: single}})
 	}
 	return m.openForm(f)
+}
+
+// queueForm manda o formulário; se não deu para guardar, ele continua aberto.
+func (m *model) queueForm(f *form, it outbox.Item) bt.Cmd {
+	cmd, ok := m.queue(it)
+	if !ok {
+		return m.openForm(f)
+	}
+	return cmd
+}
+
+func (m *model) filledField(label, placeholder, value string) formField {
+	f := m.newField(label, placeholder)
+	f.in.SetValue(value)
+	return f
 }
 
 func (m *model) openEventForm() bt.Cmd {
 	if m.active == "" {
 		return nil
 	}
+	return m.eventForm(ipc.Request{Chat: m.active})
+}
+
+// eventForm abre o formulário do evento, preenchido com o pedido.
+func (m *model) eventForm(req ipc.Request) bt.Cmd {
 	now := time.Now().Add(24 * time.Hour)
+	date, hour, desc, place := "", "", "", ""
+	if req.Before > 0 {
+		t := time.UnixMilli(req.Before)
+		date, hour = t.Format("02/01/2006"), t.Format("15:04")
+	}
+	if len(req.Options) == 2 {
+		desc, place = req.Options[0], req.Options[1]
+	}
 	f := &form{title: "Novo evento", fields: []formField{
-		m.newField("Nome", "nome do evento"),
-		m.newField("Data", now.Format("02/01/2006")),
-		m.newField("Hora", "19:00"),
-		m.newField("Local", "opcional"),
-		m.newField("Descrição", "opcional"),
+		m.filledField("Nome", "nome do evento", req.Text),
+		m.filledField("Data", now.Format("02/01/2006"), date),
+		m.filledField("Hora", "19:00", hour),
+		m.filledField("Local", "opcional", place),
+		m.filledField("Descrição", "opcional", desc),
 	}}
-	chat := m.active
+	chat := req.Chat
 	f.submit = func(f *form) bt.Cmd {
 		start, err := parseWhen(f.fields[1].in.Value(), f.fields[2].in.Value())
 		if err != nil {
@@ -193,8 +239,10 @@ func (m *model) openEventForm() bt.Cmd {
 			m.layout()
 			return nil
 		}
-		return m.send(ipc.Request{Op: ipc.OpSendEvent, Chat: chat, Text: f.fields[0].in.Value(), Before: start.UnixMilli(),
-			Options: []string{f.fields[4].in.Value(), f.fields[3].in.Value()}})
+		name := f.fields[0].in.Value()
+		return m.queueForm(f, outbox.Item{Kind: "other", Label: "[evento: " + name + " · " + start.Format("02/01 15:04") + "]",
+			Req: ipc.Request{Op: ipc.OpSendEvent, Chat: chat, Text: name, Before: start.UnixMilli(),
+				Options: []string{f.fields[4].in.Value(), f.fields[3].in.Value()}}})
 	}
 	return m.openForm(f)
 }
@@ -296,7 +344,10 @@ func (m *model) viewForm(w int) string {
 		}
 		lines = append(lines, "  "+mark+label+" "+x.in.View())
 	}
-	return "\n" + ansi.Truncate(strings.Join(lines, "\n"), w*len(lines), "")
+	for i, l := range lines {
+		lines[i] = ansi.Truncate(l, w, "")
+	}
+	return "\n" + strings.Join(lines, "\n")
 }
 
 // ---------- contato ----------

@@ -169,8 +169,9 @@ func ticks(status int) string {
 }
 
 // renderChatItem: typing, se não vazio, substitui a prévia ("digitando…");
-// draft, o rascunho deixado na conversa.
-func renderChatItem(c ipc.Chat, w int, selected bool, av string, typing, draft string) string {
+// pend, o que ainda não saiu (bad: deu errado); draft, o rascunho deixado na
+// conversa.
+func renderChatItem(c ipc.Chat, w int, selected bool, av string, typing, draft, pend string, bad bool) string {
 	bg := cBgList
 	if selected {
 		bg = cBgHover
@@ -228,6 +229,11 @@ func renderChatItem(c ipc.Chat, w int, selected bool, av string, typing, draft s
 	switch {
 	case typing != "":
 		prev, tick, prevSt = typing, "", sGreen
+	case pend != "":
+		prev, tick, prevSt = pend, "", sText2
+		if bad {
+			prevSt = fg(cDanger)
+		}
 	case draft != "":
 		prev, tick, prevSt = "Rascunho: "+oneLine(draft), "", sGreen
 	}
@@ -259,6 +265,7 @@ type msgRenderer struct {
 	selFrom, selTo int    // seleção de várias (shift+↑/↓); -1 = sem
 	unreadID       string // divisor "N mensagens não lidas" antes desta
 	unreadN        int
+	notes          map[string]string // por que cada bolha local não saiu
 }
 
 // render monta a conversa inteira e devolve também a linha inicial e final
@@ -290,10 +297,25 @@ func (r msgRenderer) render(msgs []ipc.Message) (string, [][2]int) {
 		}
 		firstOfRun := newDay || msgs[i-1].Sender != m.Sender || msgs[i-1].FromMe != m.FromMe
 		spans[i][0] = line
+		if m.Kind == ipc.KindSystem {
+			add(r.systemRow(m, i == r.sel || i >= r.selFrom && i <= r.selTo && r.selFrom >= 0))
+			spans[i][1] = line - 1
+			continue
+		}
 		add(r.bubbleRow(m, firstOfRun, i == r.sel || i >= r.selFrom && i <= r.selTo && r.selFrom >= 0))
 		spans[i][1] = line - 1
 	}
 	return strings.Join(out, "\n"), spans
+}
+
+// systemRow: o que aconteceu no grupo, no meio e sem balão.
+func (r msgRenderer) systemRow(m ipc.Message, selected bool) string {
+	st := sText2
+	if selected {
+		st = sGreen
+	}
+	text := ansi.Wrap(oneLine(m.Text)+" · "+time.UnixMilli(m.TS).Format("15:04"), max(10, r.w-8), " ")
+	return lipgloss.PlaceHorizontal(r.w, lipgloss.Center, st.Italic(true).Render(text))
 }
 
 func (r msgRenderer) bubbleRow(m ipc.Message, firstOfRun, selected bool) string {
@@ -370,6 +392,8 @@ func (r msgRenderer) bubble(m ipc.Message, maxW int, showName, selected bool) st
 			t = "Você apagou esta mensagem"
 		}
 		text = sText2.Italic(true).Render("🚫 " + t)
+	case m.Kind == ipc.KindWaiting:
+		text = sText2.Italic(true).Render("⏳ " + text)
 	case m.Kind == "audio" && (m.HasRaw || m.Media != nil):
 		text = r.audioLine(m, inner)
 		if m.Transcript != "" {
@@ -445,7 +469,17 @@ func (r msgRenderer) bubble(m ipc.Message, maxW int, showName, selected bool) st
 		stampText = "salva · " + stampText
 	}
 	stamp := sText2.Render(stampText)
-	if m.FromMe && m.Kind != "revoked" {
+	switch {
+	case isLocal(m) && m.Status == statusSending:
+		stamp = sText2.Italic(true).Render("enviando…")
+	case isLocal(m):
+		for _, l := range strings.Split(ansi.Wrap("⚠ "+r.notes[m.ID], inner, " "), "\n") {
+			content += "\n" + fg(cDanger).Render(l)
+		}
+		if selected {
+			content += "\n" + sText2.Render(ansi.Wrap("enter tenta de novo · alt+j edita · alt+k descarta", inner, " "))
+		}
+	case m.FromMe && m.Kind != "revoked":
 		stamp += " " + ticks(m.Status)
 	}
 	cw := min(inner, max(lipgloss.Width(content), lipgloss.Width(stamp)))
@@ -475,6 +509,8 @@ func (r msgRenderer) card(c *ipc.Card, inner int) string {
 		icon, hint = icons.event, "ctrl+o responde"
 	case "poll":
 		icon = icons.poll
+	case "invite":
+		hint = "ctrl+o mostra o grupo"
 	}
 	w := inner - 2
 	bar := sGreen.Render("▎")
@@ -487,7 +523,7 @@ func (r msgRenderer) card(c *ipc.Card, inner int) string {
 	title := c.Title
 	if title == "" {
 		title = map[string]string{"contact": "Contato", "location": "Localização", "event": "Evento",
-			"poll": "Enquete", "link": "Link"}[c.Type]
+			"poll": "Enquete", "link": "Link", "invite": "Convite de grupo"}[c.Type]
 	}
 	for i, l := range strings.Split(ansi.Wrap(title, w-2, " "), "\n") {
 		lead := icon + " "

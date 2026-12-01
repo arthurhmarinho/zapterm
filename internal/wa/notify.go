@@ -2,6 +2,7 @@ package wa
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os/exec"
 	"strings"
@@ -11,6 +12,7 @@ import (
 	"go.mau.fi/whatsmeow/types"
 
 	"github.com/arthurhmarinho/zapterm/internal/ipc"
+	"github.com/arthurhmarinho/zapterm/internal/outbox"
 )
 
 // notifier decide quando notificar; quem mostra é o desktop (D-Bus). Cada
@@ -21,10 +23,12 @@ type notifier struct {
 	ids     map[string]uint32 // chat -> id da notificação no servidor
 	pending map[string]int    // chat -> mensagens desde que você olhou
 	viewing map[uint64]string // conexão da TUI -> chat aberto com foco
+
+	reactIDs map[string]uint32 // chat -> notificação de reação mostrada
 }
 
 func newNotifier() *notifier {
-	return &notifier{ids: map[string]uint32{}, pending: map[string]int{}, viewing: map[uint64]string{}}
+	return &notifier{ids: map[string]uint32{}, pending: map[string]int{}, viewing: map[uint64]string{}, reactIDs: map[string]uint32{}}
 }
 
 // reset esquece o que esperava para notificar (depois de desconectar).
@@ -63,6 +67,82 @@ func (n *notifier) isViewing(chat string) bool {
 	return false
 }
 
+// mayNotify: silenciado ou arquivado no celular não notifica (arquivado conta
+// como silenciado, como no app com "manter conversas arquivadas"), a não ser
+// que te marquem (evenMuted). Trancada no celular, nem o nome aparece.
+func (d *Daemon) mayNotify(ctx context.Context, chat types.JID, evenMuted bool) bool {
+	if !d.cfg.Privacy.Notifications || d.st.IsLocked(chat.String()) {
+		return false
+	}
+	s := d.chatSettings(ctx, chat)
+	return !s.Archived && (evenMuted || !s.MutedUntil.After(time.Now()))
+}
+
+// show mostra a notificação no servidor do D-Bus (ou no falso dos testes).
+func (d *Daemon) show(chat, title, body, icon string, replaces uint32, extra ...string) (uint32, error) {
+	switch {
+	case d.showFn != nil:
+		return d.showFn(chat, title, body, icon, replaces, extra...)
+	case d.desk == nil:
+		return 0, errors.New("sem servidor de notificações no D-Bus")
+	}
+	return d.desk.show(chat, title, body, icon, replaces, extra...)
+}
+
+func (d *Daemon) notifyIcon(ctx context.Context, chat string) string {
+	if av, err := d.avatar(ctx, chat); err == nil && av != nil {
+		return av.Preview
+	}
+	return ""
+}
+
+// notifyReaction: alguém reagiu a uma mensagem sua. Não entra na contagem de
+// mensagens novas da conversa, e cada conversa tem uma notificação dessas.
+func (d *Daemon) notifyReaction(chat, msgID, sender, pushName, emoji string) {
+	jid, err := types.ParseJID(chat)
+	if err != nil || isStatusJID(jid) || jid.Server == types.NewsletterServer {
+		return
+	}
+	m, _, err := d.st.Message(chat, msgID)
+	if err != nil || !m.FromMe {
+		return // só às suas
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+	defer cancel()
+	if !d.mayNotify(ctx, jid, false) {
+		return
+	}
+	n := d.notif
+	n.mu.Lock()
+	viewing, prev := n.isViewing(chat), n.reactIDs[chat]
+	n.mu.Unlock()
+	if viewing {
+		return
+	}
+	who, err := types.ParseJID(sender)
+	if err != nil {
+		return
+	}
+	name := strings.TrimPrefix(d.contactName(ctx, who, pushName), "~")
+	body := name + " reagiu " + emoji + " à sua mensagem"
+	if !d.cfg.Privacy.NotifyPreview {
+		body = "Nova reação" // [privacy] notify_preview = false
+	}
+	c, err := d.st.Chat(chat)
+	if err != nil {
+		return
+	}
+	d.decorate(ctx, &c)
+	id, err := d.show(chat, c.Name, body, d.notifyIcon(ctx, chat), prev)
+	if err != nil {
+		d.log.Warn("notificação de reação", "err", err)
+		return
+	}
+	n.mu.Lock()
+	n.reactIDs[chat] = id
+	n.mu.Unlock()
+}
+
 // notify devolve o id da notificação mostrada (0 = nenhuma). extra são
 // ações a mais (pares chave, rótulo).
 func (d *Daemon) notify(m ipc.Message, chat types.JID, chatName string, extra ...string) uint32 {
@@ -71,14 +151,7 @@ func (d *Daemon) notify(m ipc.Message, chat types.JID, chatName string, extra ..
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 	defer cancel()
-	// Silenciado ou arquivado no celular não notifica. Arquivado conta como
-	// silenciado, como no app com "manter conversas arquivadas".
-	// Silenciado não notifica, a não ser que te marquem (como no app).
-	if !d.cfg.Privacy.Notifications || d.st.IsLocked(m.Chat) {
-		return 0 // trancada no celular: nem o nome aparece
-	}
-	mentionOK := m.MentionsMe && d.cfg.Privacy.NotifyMentions
-	if s := d.chatSettings(ctx, chat); s.Archived || (s.MutedUntil.After(time.Now()) && !mentionOK) {
+	if !d.mayNotify(ctx, chat, m.MentionsMe && d.cfg.Privacy.NotifyMentions) {
 		return 0
 	}
 
@@ -113,15 +186,7 @@ func (d *Daemon) notify(m ipc.Message, chat types.JID, chatName string, extra ..
 	}
 
 	// Foto do chat (de quem mandou, ou do grupo) como ícone, se houver.
-	icon := ""
-	if av, err := d.avatar(ctx, chat.String()); err == nil && av != nil && av.Preview != "" {
-		icon = av.Preview
-	}
-	if d.desk == nil {
-		d.log.Warn("sem servidor de notificações no D-Bus")
-		return 0
-	}
-	id, err := d.desk.show(m.Chat, title, body, icon, prevID, extra...)
+	id, err := d.show(m.Chat, title, body, d.notifyIcon(ctx, chat.String()), prevID, extra...)
 	if err != nil {
 		d.log.Warn("notificação", "err", err)
 		return 0
@@ -150,14 +215,61 @@ func (d *Daemon) openFromNotification(chat string) {
 func (d *Daemon) replyFromNotification(chat, text string) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	if _, err := d.send(ctx, chat, text, "", nil); err != nil {
+	id := ipc.NewMsgID()
+	_, err := d.once(ctx, chat, id, func(ctx context.Context) (any, error) { return d.send(ctx, chat, text, "", nil) })
+	if err != nil {
 		d.log.Warn("resposta pela notificação", "err", err)
+		d.keepReply(chat, id, text, err)
 		return
 	}
 	d.notif.mu.Lock()
 	delete(d.notif.pending, chat)
 	d.notif.mu.Unlock()
 	_ = d.markRead(ctx, chat)
+}
+
+// keepReply: a resposta não saiu. Fica no outbox da conta, para tentar de novo
+// ou voltar ao campo na conversa, e a notificação avisa com o texto.
+func (d *Daemon) keepReply(chat, id, text string, cause error) {
+	if errors.Is(cause, errStatusSend) || strings.TrimSpace(text) == "" {
+		return
+	}
+	user, _, _ := strings.Cut(d.me(), "@")
+	it := outbox.Item{ID: id, Req: ipc.Request{Op: ipc.OpSend, Chat: chat, Text: text, MsgID: id}, State: outbox.Failed,
+		Err: cause.Error(), TS: time.Now().UnixMilli(), Kind: "text", Label: text, Text: text}
+	if ipc.Uncertain(cause) {
+		it.State = outbox.Unknown
+	}
+	c, err := d.st.Chat(chat)
+	if err != nil {
+		c = ipc.Chat{JID: chat}
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+	defer cancel()
+	d.decorate(ctx, &c)
+	it.ChatName = c.Name
+	title, where := "Não enviada para "+c.Name, "Abra a conversa para tentar de novo: "
+	if it.State == outbox.Unknown {
+		title = "Não se sabe se saiu para " + c.Name
+	}
+	if err := outbox.Put(user, it); err != nil {
+		d.log.Warn("guardando a resposta que não saiu", "err", err)
+		where = "" // só aqui: o texto inteiro vai na notificação
+	} else {
+		d.srv.Broadcast(ipc.EvOutbox, chat)
+	}
+	n := d.notif
+	n.mu.Lock()
+	prev := n.ids[chat]
+	n.mu.Unlock()
+	nid, err := d.show(chat, title, where+text, "", prev)
+	if err != nil {
+		d.log.Warn("notificação", "err", err)
+		return
+	}
+	n.mu.Lock()
+	n.ids[chat] = nid
+	n.mu.Unlock()
 }
 
 // playSound toca o som da notificação ([interface] notify_sound).

@@ -111,5 +111,9 @@ func (d *Daemon) openTerminal(env ...string) error {
 	cmd := exec.Command(argv[0], argv[1:]...)
 	cmd.Env = append(os.Environ(), env...)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
-	return cmd.Start()
+	return startTerminal(cmd)
 }
+
+// startTerminal abre a janela; os testes trocam, para nenhum abrir uma de
+// verdade (com a conta de quem roda).
+var startTerminal = (*exec.Cmd).Start

@@ -42,6 +42,14 @@ CREATE TABLE IF NOT EXISTS messages (
 CREATE INDEX IF NOT EXISTS messages_chat_ts ON messages (chat, ts);
 `
 
+// StatusChat é a "conversa" em que os status (stories) ficam guardados. Ela
+// nunca tem linha em chats: status não é conversa.
+const StatusChat = "status@broadcast"
+
+// listable é a regra única do que aparece como conversa: teve atividade, não
+// está trancada no celular e não é a dos status.
+const listable = `last_ts > 0 AND locked = 0 AND jid != '` + StatusChat + `'`
+
 // migrations rodam em ordem; PRAGMA user_version guarda quantas já rodaram.
 var migrations = []string{
 	// 1: citação e protobuf original. raw é o waE2E.Message serializado; só
@@ -126,6 +134,19 @@ var migrations = []string{
 	 CREATE TABLE community_groups (grp TEXT PRIMARY KEY, parent TEXT NOT NULL, is_default INTEGER NOT NULL DEFAULT 0);`,
 	// 18: transcrição local dos áudios (whisper.cpp).
 	`CREATE TABLE transcripts (chat TEXT NOT NULL, id TEXT NOT NULL, text TEXT NOT NULL, PRIMARY KEY (chat, id));`,
+	// 19: status não é conversa: tira a linha fantasma (as mensagens ficam).
+	`DELETE FROM chats WHERE jid = 'status@broadcast';`,
+	// 20: pessoas com os status silenciados no celular.
+	`CREATE TABLE status_mutes (jid TEXT PRIMARY KEY);`,
+	// 21: instante da última edição; mudanças que chegam antes da mensagem; e
+	// as já apagadas perdem o conteúdo que tinha ficado.
+	`ALTER TABLE messages ADD COLUMN edit_ts INTEGER NOT NULL DEFAULT 0;
+	 CREATE TABLE pending_changes (
+		chat TEXT NOT NULL, target TEXT NOT NULL, event TEXT NOT NULL, raw_chat TEXT NOT NULL,
+		sender TEXT NOT NULL, sender_alt TEXT NOT NULL DEFAULT '', from_me INTEGER NOT NULL DEFAULT 0,
+		ts INTEGER NOT NULL, added INTEGER NOT NULL, msg BLOB,
+		PRIMARY KEY (chat, target, event, sender));
+	 UPDATE messages SET raw = NULL, quote_id = '', quote_sender = '', quote_text = '' WHERE kind = 'revoked';`,
 }
 
 func migrate(db *sql.DB) error {
@@ -265,7 +286,7 @@ func (s *Store) SaveMessage(m ipc.Message, raw []byte, isGroup, incUnread bool) 
 		// agora chegou com ele, guarda: a mídia passa a ter miniatura e
 		// download. Nada mais muda.
 		if len(raw) > 0 {
-			if _, err := tx.Exec(`UPDATE messages SET raw = ? WHERE chat = ? AND id = ? AND raw IS NULL`,
+			if _, err := tx.Exec(`UPDATE messages SET raw = ? WHERE chat = ? AND id = ? AND raw IS NULL AND kind != 'revoked'`,
 				raw, m.Chat, m.ID); err != nil {
 				return false, err
 			}
@@ -273,6 +294,10 @@ func (s *Store) SaveMessage(m ipc.Message, raw []byte, isGroup, incUnread bool) 
 		return false, tx.Commit()
 	}
 
+	if m.Chat == StatusChat || m.Kind == ipc.KindSystem {
+		// Status não cria conversa; linha de sistema não sobe a dela.
+		return true, tx.Commit()
+	}
 	unread := 0
 	if incUnread {
 		unread = 1
@@ -293,8 +318,91 @@ func (s *Store) SaveMessage(m ipc.Message, raw []byte, isGroup, incUnread bool) 
 	return true, tx.Commit()
 }
 
+// ReplacePending põe a mensagem no lugar da linha "aguardando" de mesmo ID,
+// e a prévia da conversa junto. Só esse tipo de linha é trocado: devolve false
+// (sem mexer em nada) para qualquer outra. O contador de não lidas não muda,
+// porque a linha já contou.
+func (s *Store) ReplacePending(m ipc.Message, raw []byte) (bool, error) {
+	if m.Kind == ipc.KindWaiting {
+		return false, nil
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return false, err
+	}
+	defer tx.Rollback()
+	var q ipc.Quote
+	if m.Quote != nil {
+		q = *m.Quote
+	}
+	res, err := tx.Exec(`UPDATE messages SET sender = ?, sender_name = ?, from_me = ?, kind = ?, text = ?,
+		quote_id = ?, quote_sender = ?, quote_text = ?, raw = ?, expire_ts = ?
+		WHERE chat = ? AND id = ? AND kind = 'waiting'`,
+		m.Sender, m.SenderName, m.FromMe, m.Kind, m.Text, q.ID, q.Sender, q.Text, raw, m.Expires, m.Chat, m.ID)
+	if err != nil {
+		return false, err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return false, nil
+	}
+	var isGroup bool
+	var ts int64
+	err = tx.QueryRow(`SELECT c.is_group, m.ts FROM messages m JOIN chats c ON c.jid = m.chat
+		WHERE m.chat = ? AND m.id = ?`, m.Chat, m.ID).Scan(&isGroup, &ts)
+	if err == nil {
+		if _, err := tx.Exec(`UPDATE chats SET last_text = ? WHERE jid = ? AND last_ts = ?`,
+			preview(m, isGroup), m.Chat, ts); err != nil {
+			return false, err
+		}
+	}
+	return true, tx.Commit()
+}
+
+// DropPending tira a linha "aguardando" (a retransmissão não era conteúdo),
+// com a não lida que ela contou e a prévia.
+func (s *Store) DropPending(chat, id string) (bool, error) {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return false, err
+	}
+	defer tx.Rollback()
+	var fromMe bool
+	err = tx.QueryRow(`SELECT from_me FROM messages WHERE chat = ? AND id = ? AND kind = 'waiting'`, chat, id).Scan(&fromMe)
+	if err == sql.ErrNoRows {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if _, err := tx.Exec(`DELETE FROM messages WHERE chat = ? AND id = ? AND kind = 'waiting'`, chat, id); err != nil {
+		return false, err
+	}
+	if !fromMe {
+		if _, err := tx.Exec(`UPDATE chats SET unread = MAX(0, unread - 1) WHERE jid = ?`, chat); err != nil {
+			return false, err
+		}
+	}
+	var m ipc.Message
+	var isGroup bool
+	err = tx.QueryRow(`SELECT m.sender_name, m.from_me, m.text, c.is_group FROM messages m
+		JOIN chats c ON c.jid = m.chat WHERE m.chat = ? AND m.kind != 'system' ORDER BY m.ts DESC LIMIT 1`, chat).
+		Scan(&m.SenderName, &m.FromMe, &m.Text, &isGroup)
+	if err == nil {
+		_, err = tx.Exec(`UPDATE chats SET last_text = ? WHERE jid = ?`, preview(m, isGroup), chat)
+	} else if err == sql.ErrNoRows {
+		_, err = tx.Exec(`UPDATE chats SET last_text = '' WHERE jid = ?`, chat)
+	}
+	if err != nil {
+		return false, err
+	}
+	return true, tx.Commit()
+}
+
 // UpsertChat registra nome e não lidas vindos do history sync.
 func (s *Store) UpsertChat(jid, name string, isGroup bool, lastTS int64, unread int) error {
+	if jid == StatusChat {
+		return nil
+	}
 	_, err := s.db.Exec(`INSERT INTO chats (jid, name, is_group, last_ts, unread)
 		VALUES (?, ?, ?, ?, ?)
 		ON CONFLICT (jid) DO UPDATE SET
@@ -330,7 +438,7 @@ func (s *Store) MarkReadUpTo(chat string, ids []string) (bool, error) {
 		return false, err
 	}
 	_, err := s.db.Exec(`UPDATE chats SET unread = (
-			SELECT COUNT(*) FROM messages WHERE chat = ? AND from_me = 0 AND ts > ? AND kind != 'revoked'
+			SELECT COUNT(*) FROM messages WHERE chat = ? AND from_me = 0 AND ts > ? AND kind NOT IN ('revoked', 'system')
 		) WHERE jid = ?`, chat, last.Int64, chat)
 	return err == nil, err
 }
@@ -357,9 +465,7 @@ func (s *Store) Chat(jid string) (ipc.Chat, error) {
 // centenas de conversas vazias (contatos com quem você nunca falou ou que
 // foram apagadas), sem timestamp; essas ficam de fora.
 func (s *Store) Chats() ([]ipc.Chat, error) {
-	// Trancadas no celular ficam escondidas aqui também.
-	rows, err := s.db.Query(`SELECT ` + chatCols + ` FROM chats WHERE last_ts > 0 AND locked = 0
-		AND jid != 'status@broadcast' ORDER BY last_ts DESC`)
+	rows, err := s.db.Query(`SELECT ` + chatCols + ` FROM chats WHERE ` + listable + ` ORDER BY last_ts DESC`)
 	if err != nil {
 		return nil, err
 	}
@@ -373,6 +479,13 @@ func (s *Store) Chats() ([]ipc.Chat, error) {
 		out = append(out, c)
 	}
 	return out, rows.Err()
+}
+
+// Listable diz se a conversa aparece na lista (a mesma regra de Chats).
+func (s *Store) Listable(jid string) bool {
+	var n int
+	_ = s.db.QueryRow(`SELECT count(*) FROM chats WHERE jid = ? AND `+listable, jid).Scan(&n)
+	return n > 0
 }
 
 // galleryWhere: filtro SQL de cada aba da galeria.
@@ -588,6 +701,7 @@ func (s *Store) DeleteChat(chat string) error {
 	for _, q := range []string{
 		`DELETE FROM reactions WHERE chat = ?`, `DELETE FROM poll_votes WHERE chat = ?`,
 		`DELETE FROM receipts WHERE chat = ?`, `DELETE FROM pins WHERE chat = ?`,
+		`DELETE FROM pending_changes WHERE chat = ?`,
 		`DELETE FROM messages WHERE chat = ?`, `DELETE FROM chats WHERE jid = ?`,
 	} {
 		if _, err := tx.Exec(q, chat); err != nil {
@@ -638,7 +752,7 @@ func (s *Store) ClearChat(chat string, upTo int64, keepStarred bool) (int, error
 	var m ipc.Message
 	var isGroup bool
 	err = tx.QueryRow(`SELECT m.sender_name, m.from_me, m.ts, m.kind, m.text, c.is_group FROM messages m
-		JOIN chats c ON c.jid = m.chat WHERE m.chat = ? ORDER BY m.ts DESC LIMIT 1`, chat).
+		JOIN chats c ON c.jid = m.chat WHERE m.chat = ? AND m.kind != 'system' ORDER BY m.ts DESC LIMIT 1`, chat).
 		Scan(&m.SenderName, &m.FromMe, &m.TS, &m.Kind, &m.Text, &isGroup)
 	switch {
 	case err == sql.ErrNoRows:
@@ -666,7 +780,7 @@ func (s *Store) DeleteMessage(chat, id string) error {
 // um pedido de histórico ao celular, que manda as anteriores a ela).
 func (s *Store) NewerThan(chat string, ts int64) (ipc.Message, error) {
 	return scanMessage(s.db.QueryRow(`SELECT `+msgCols+` FROM messages WHERE chat = ? AND ts > ?
-		ORDER BY ts ASC LIMIT 1`, chat, ts))
+		AND kind != 'system' ORDER BY ts ASC LIMIT 1`, chat, ts))
 }
 
 // galleryChat filtra a galeria pelo chat; chat "" é a central de mídia,
@@ -822,7 +936,7 @@ func (s *Store) SearchMessages(f SearchFilter, match func(string) bool, limit in
 		}
 		where = append(where, w)
 	default:
-		where = append(where, `kind NOT IN ('revoked', 'sticker', 'audio') AND text != ''`)
+		where = append(where, `kind NOT IN ('revoked', 'sticker', 'audio', 'system', 'waiting') AND text != ''`)
 	}
 	if f.Chat != "" {
 		where, args = append(where, "chat = ?"), append(args, f.Chat)
@@ -941,16 +1055,17 @@ func (s *Store) Message(chat, id string) (ipc.Message, []byte, error) {
 	return m, raw, err
 }
 
-// UpdateMessage troca tipo e texto de uma mensagem (edição ou remoção) e,
+// UpdateMessage troca tipo e texto de uma mensagem (as linhas de chamada) e,
 // se ela for a última do chat, a prévia da lista também. Devolve false se a
-// mensagem não existe no banco.
+// mensagem não existe no banco ou foi apagada. Edição e remoção de verdade:
+// EditMessage e RevokeMessage.
 func (s *Store) UpdateMessage(chat, id, kind, text string, edited bool) (bool, error) {
 	tx, err := s.db.Begin()
 	if err != nil {
 		return false, err
 	}
 	defer tx.Rollback()
-	res, err := tx.Exec(`UPDATE messages SET kind = ?, text = ?, edited = ? WHERE chat = ? AND id = ?`,
+	res, err := tx.Exec(`UPDATE messages SET kind = ?, text = ?, edited = ? WHERE chat = ? AND id = ? AND kind != 'revoked'`,
 		kind, text, edited, chat, id)
 	if err != nil {
 		return false, err
@@ -958,17 +1073,8 @@ func (s *Store) UpdateMessage(chat, id, kind, text string, edited bool) (bool, e
 	if n, _ := res.RowsAffected(); n == 0 {
 		return false, tx.Commit()
 	}
-	var m ipc.Message
-	var isGroup bool
-	err = tx.QueryRow(`SELECT m.sender_name, m.from_me, m.ts, c.is_group FROM messages m
-		JOIN chats c ON c.jid = m.chat WHERE m.chat = ? AND m.id = ?`, chat, id).
-		Scan(&m.SenderName, &m.FromMe, &m.TS, &isGroup)
-	if err == nil {
-		m.Chat, m.Text = chat, text
-		if _, err := tx.Exec(`UPDATE chats SET last_text = ? WHERE jid = ? AND last_ts = ?`,
-			preview(m, isGroup), chat, m.TS); err != nil {
-			return false, err
-		}
+	if err := updatePreview(tx, chat, id, text); err != nil {
+		return false, err
 	}
 	return true, tx.Commit()
 }
@@ -1047,6 +1153,9 @@ func (s *Store) SetExpiries(exp map[[2]string]int64) error {
 
 // SetLocked marca a conversa como trancada (escondida) ou não.
 func (s *Store) SetLocked(jid string, locked bool) error {
+	if jid == StatusChat {
+		return nil
+	}
 	// A trava pode chegar antes do histórico criar a conversa.
 	_, err := s.db.Exec(`INSERT INTO chats (jid, locked) VALUES (?, ?)
 		ON CONFLICT (jid) DO UPDATE SET locked = excluded.locked`, jid, locked)
@@ -1062,6 +1171,9 @@ func (s *Store) IsLocked(jid string) bool {
 // SetEphemeral grava o prazo das mensagens temporárias da conversa
 // (segundos; 0 desliga). Devolve true se mudou.
 func (s *Store) SetEphemeral(jid string, secs int) (bool, error) {
+	if jid == StatusChat {
+		return false, nil
+	}
 	res, err := s.db.Exec(`INSERT INTO chats (jid, ephemeral) VALUES (?, ?)
 		ON CONFLICT (jid) DO UPDATE SET ephemeral = excluded.ephemeral
 		WHERE chats.ephemeral != excluded.ephemeral`, jid, secs)
@@ -1093,6 +1205,77 @@ func (s *Store) SetStatus(chat string, ids []string, status int) error {
 	_, err := s.db.Exec(`UPDATE messages SET status = MAX(status, ?)
 		WHERE chat = ? AND from_me = 1 AND id IN (`+strings.Join(marks, ",")+`)`, args...)
 	return err
+}
+
+// MarkStatusSeen marca como vistos os status dos outros (os seus usam Status
+// para os recibos). Devolve quantos ainda não estavam vistos.
+func (s *Store) MarkStatusSeen(ids []string) (int, error) {
+	if len(ids) == 0 {
+		return 0, nil
+	}
+	args := []any{StatusChat}
+	for _, id := range ids {
+		args = append(args, id)
+	}
+	res, err := s.db.Exec(`UPDATE messages SET status = 3 WHERE chat = ? AND from_me = 0 AND status < 3
+		AND id IN (?`+strings.Repeat(", ?", len(ids)-1)+`)`, args...)
+	if err != nil {
+		return 0, err
+	}
+	n, _ := res.RowsAffected()
+	return int(n), nil
+}
+
+// SetStatusMuted silencia (ou não) os status de alguém; true se mudou.
+func (s *Store) SetStatusMuted(jid string, muted bool) (bool, error) {
+	q := `DELETE FROM status_mutes WHERE jid = ?`
+	if muted {
+		q = `INSERT OR IGNORE INTO status_mutes (jid) VALUES (?)`
+	}
+	res, err := s.db.Exec(q, jid)
+	if err != nil {
+		return false, err
+	}
+	n, _ := res.RowsAffected()
+	return n > 0, nil
+}
+
+// StatusMuted lista de quem os status estão silenciados.
+func (s *Store) StatusMuted() ([]string, error) {
+	rows, err := s.db.Query(`SELECT jid FROM status_mutes`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var jid string
+		if err := rows.Scan(&jid); err != nil {
+			return nil, err
+		}
+		out = append(out, jid)
+	}
+	return out, rows.Err()
+}
+
+// StatusViews conta quem viu cada um dos seus status.
+func (s *Store) StatusViews() (map[string]int, error) {
+	rows, err := s.db.Query(`SELECT msg_id, count(*) FROM receipts
+		WHERE chat = ? AND (read > 0 OR played > 0) GROUP BY msg_id`, StatusChat)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]int{}
+	for rows.Next() {
+		var id string
+		var n int
+		if err := rows.Scan(&id, &n); err != nil {
+			return nil, err
+		}
+		out[id] = n
+	}
+	return out, rows.Err()
 }
 
 // FavoriteSticker é uma figurinha da biblioteca do celular: o suficiente
@@ -1171,9 +1354,11 @@ func (s *Store) SetReaction(chat, msgID, sender, emoji string, ts int64) error {
 		_, err := s.db.Exec(`DELETE FROM reactions WHERE chat = ? AND msg_id = ? AND sender = ?`, chat, msgID, sender)
 		return err
 	}
-	_, err := s.db.Exec(`INSERT INTO reactions (chat, msg_id, sender, emoji, ts) VALUES (?, ?, ?, ?, ?)
+	// Mensagem apagada não ganha reação.
+	_, err := s.db.Exec(`INSERT INTO reactions (chat, msg_id, sender, emoji, ts) SELECT ?, ?, ?, ?, ?
+		WHERE NOT EXISTS (SELECT 1 FROM messages WHERE chat = ? AND id = ? AND kind = 'revoked')
 		ON CONFLICT (chat, msg_id, sender) DO UPDATE SET emoji = excluded.emoji, ts = excluded.ts
-		WHERE excluded.ts >= reactions.ts`, chat, msgID, sender, emoji, ts)
+		WHERE excluded.ts >= reactions.ts`, chat, msgID, sender, emoji, ts, chat, msgID)
 	return err
 }
 
@@ -1320,8 +1505,10 @@ func (s *Store) GroupCommunity(group string) (jid, name string, isDefault bool) 
 // ---------- transcrições ----------
 
 func (s *Store) SetTranscript(chat, id, text string) error {
-	_, err := s.db.Exec(`INSERT INTO transcripts (chat, id, text) VALUES (?, ?, ?)
-		ON CONFLICT (chat, id) DO UPDATE SET text = excluded.text`, chat, id, text)
+	// O áudio pode ter sido apagado enquanto era transcrito.
+	_, err := s.db.Exec(`INSERT INTO transcripts (chat, id, text) SELECT ?, ?, ?
+		WHERE NOT EXISTS (SELECT 1 FROM messages WHERE chat = ? AND id = ? AND kind = 'revoked')
+		ON CONFLICT (chat, id) DO UPDATE SET text = excluded.text`, chat, id, text, chat, id)
 	return err
 }
 

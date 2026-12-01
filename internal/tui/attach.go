@@ -1,7 +1,6 @@
 package tui
 
 import (
-	"fmt"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -10,6 +9,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/arthurhmarinho/zapterm/internal/ipc"
+	"github.com/arthurhmarinho/zapterm/internal/outbox"
 )
 
 // Anexos: vários de uma vez (seletor ou arrastar para o kitty) e as opções
@@ -163,42 +163,56 @@ func (a attachment) options() []string {
 	return o
 }
 
-// sendAttachments manda todos em sequência; a legenda vai no primeiro.
+// sendAttachments manda todos em sequência; a legenda vai no primeiro. Cada
+// arquivo é um envio próprio (o álbum é um só, com um ID por arquivo).
 func (m *model) sendAttachments(caption string) tea.Cmd {
 	a := m.attach
 	all := append([]attachment{*a}, a.more...)
-	reply := ""
-	if m.replyTo != nil {
-		reply = m.replyRef()
-	}
-	chat, cli := m.active, m.cli
-	m.attach, m.replyTo, m.msgSel = nil, nil, -1
-	m.input.Reset()
-	m.layout()
-	if len(all) == 1 {
-		m.setFlash("enviando " + a.name + "…")
-	} else {
-		m.setFlash(fmt.Sprintf("enviando %d arquivos…", len(all)))
-	}
 	if albumOK(all) {
-		req := ipc.Request{Op: ipc.OpSendAlbum, Chat: chat, Text: caption, ReplyTo: reply, Options: all[0].options()}
+		it := outbox.Item{Kind: "other", Text: caption, Temp: tempsOf(all...),
+			Req: ipc.Request{Op: ipc.OpSendAlbum, Chat: m.active, Text: caption, Options: all[0].options()}}
 		for _, x := range all {
-			req.Paths = append(req.Paths, x.path)
+			it.Req.Paths = append(it.Req.Paths, x.path)
+			it.Req.MsgIDs = append(it.Req.MsgIDs, ipc.NewMsgID())
 		}
-		return m.send(req)
-	}
-	return func() tea.Msg {
-		for i, x := range all {
-			req := ipc.Request{Op: ipc.OpSendFile, Chat: chat, Path: x.path, Options: x.options()}
-			if i == 0 {
-				req.Text, req.ReplyTo = caption, reply
-			}
-			if err := cli.Call(req, nil); err != nil {
-				return errMsg{fmt.Errorf("não enviou %s: %w", x.name, err)}
-			}
+		cmd, ok := m.queue(withReply(it, m.replyTo))
+		if !ok {
+			return nil
 		}
-		return nil
+		m.clearField()
+		return cmd
 	}
+	var cmds []tea.Cmd
+	for i, x := range all {
+		it := fileItem(m.active, x, "")
+		if i == 0 {
+			it = withReply(fileItem(m.active, x, caption), m.replyTo)
+		}
+		cmd, ok := m.queue(it)
+		cmds = append(cmds, cmd)
+		if !ok {
+			// Os anteriores foram; no campo ficam só os que faltam.
+			rest := all[i]
+			rest.more = all[i+1:]
+			if i > 0 {
+				m.clearField()
+			}
+			m.attach = &rest
+			m.layout()
+			return tea.Batch(cmds...)
+		}
+	}
+	m.clearField()
+	return tea.Batch(cmds...)
+}
+
+// clearField: o que estava no campo já está guardado no outbox.
+func (m *model) clearField() {
+	m.attach, m.replyTo, m.msgSel = nil, nil, -1
+	m.mentioned = map[string]string{}
+	m.input.Reset()
+	m.persistDrafts()
+	m.layout()
 }
 
 // attachHint: as opções que valem para o anexo, a ligada em destaque.

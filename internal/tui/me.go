@@ -2,6 +2,7 @@ package tui
 
 import (
 	"fmt"
+	"path/filepath"
 	"strings"
 
 	bt "charm.land/bubbletea/v2"
@@ -117,12 +118,59 @@ func (m *model) meItems() []meItem {
 	return []meItem{
 		{label: "Nome", value: me.Name, run: func() bt.Cmd { return m.openMeField("name", "Seu nome", me.Name) }},
 		{label: "Recado", value: oneLine(about), run: func() bt.Cmd { return m.openMeField("about", "Recado", me.About) }},
+		{label: "Foto", value: m.photoLabel(me), run: m.openMePhoto},
 		{label: "Privacidade", value: "visto por último, online, foto, status…", run: func() bt.Cmd { return m.openPrivacy(me) }},
 		{label: "Novo grupo", run: func() bt.Cmd { m.closeMe(); return m.startNewGroup() }},
 		{label: "Novo canal", run: m.newChannelForm},
 		{label: "Explorar canais", run: func() bt.Cmd { m.closeMe(); return m.openChannelDir() }},
 		{label: "Desconectar", danger: true, run: m.confirmLogout},
 	}
+}
+
+// mePhotoMsg: imagem escolhida para a sua foto.
+type mePhotoMsg struct{ path string }
+
+func (m *model) photoLabel(me *ipc.Me) string {
+	if me.Photo == nil {
+		return "sem foto"
+	}
+	return "trocar ou tirar"
+}
+
+// openMePhoto: trocar (o seletor escolhe) ou tirar a sua foto.
+func (m *model) openMePhoto() bt.Cmd {
+	opts := []popOpt{{"Escolher outra foto…", func() bt.Cmd {
+		m.setFlash("escolha a foto na janela que abriu…")
+		return chooseFileAs("A sua foto do perfil", true, func(paths []string) bt.Msg { return mePhotoMsg{paths[0]} })
+	}}}
+	if m.meData != nil && m.meData.Photo != nil {
+		opts = append(opts, popOpt{"Tirar a foto…", func() bt.Cmd {
+			m.popup = &popMenu{title: "Tirar a sua foto do perfil? Todos passam a ver você sem foto.", opts: []popOpt{
+				{"Tirar a foto", func() bt.Cmd { return m.setMe("photo", "", "sua foto foi removida") }},
+				{"Cancelar", func() bt.Cmd { return nil }},
+			}, sel: 1}
+			return nil
+		}})
+	}
+	opts = append(opts, popOpt{"Cancelar", func() bt.Cmd { return nil }})
+	m.popup = &popMenu{title: "Sua foto do perfil", opts: opts}
+	return nil
+}
+
+// confirmMePhoto: a foto só vai depois de confirmar.
+func (m *model) confirmMePhoto(path string) {
+	if !m.meOpen {
+		return // saiu da tela com o seletor aberto
+	}
+	m.flash = ""
+	m.popup = &popMenu{title: "Usar " + filepath.Base(path) + " como a sua foto do perfil? Ela é cortada num quadrado e aparece para quem pode ver a sua foto.",
+		opts: []popOpt{
+			{"Usar esta foto", func() bt.Cmd {
+				m.setFlash("enviando a foto…")
+				return m.setMe("photo", path, "sua foto foi trocada")
+			}},
+			{"Cancelar", func() bt.Cmd { return nil }},
+		}, sel: 1}
 }
 
 // openPrivacy: as sete configurações da conta, cada uma com seus valores.

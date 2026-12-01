@@ -26,7 +26,7 @@ func (m *model) markUnread() {
 	n := 0
 	m.unreadID = m.msgs[0].ID // mais não lidas do que o carregado: no topo
 	for i := len(m.msgs) - 1; i >= 0; i-- {
-		if m.msgs[i].FromMe {
+		if m.msgs[i].FromMe || m.msgs[i].Kind == ipc.KindSystem {
 			continue
 		}
 		n++

@@ -30,11 +30,17 @@ type chosenMsg []string // arquivos escolhidos (pode ser mais de um)
 
 // chooseFile abre o seletor; media = só fotos e vídeos (pelo tipo).
 func chooseFile(media bool) tea.Cmd {
+	title := "Enviar arquivo pelo zapterm"
+	if media {
+		title = "Enviar foto ou vídeo pelo zapterm"
+	}
+	return chooseFileAs(title, media, func(paths []string) tea.Msg { return chosenMsg(paths) })
+}
+
+// chooseFileAs abre o seletor e entrega o escolhido a quem pediu: cada uso tem
+// a sua mensagem, e cancelar um não desvia o arquivo do próximo.
+func chooseFileAs(title string, media bool, wrap func([]string) tea.Msg) tea.Cmd {
 	return func() tea.Msg {
-		title := "Enviar arquivo pelo zapterm"
-		if media {
-			title = "Enviar foto ou vídeo pelo zapterm"
-		}
 		paths, err := portalOpenFile(title, media)
 		switch {
 		case err != nil:
@@ -42,7 +48,7 @@ func chooseFile(media bool) tea.Cmd {
 		case len(paths) == 0:
 			return nil // cancelou
 		}
-		return chosenMsg(paths)
+		return wrap(paths)
 	}
 }
 
