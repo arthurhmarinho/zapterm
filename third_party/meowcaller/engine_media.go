@@ -139,7 +139,7 @@ func (e *engine) connectAndAllocateAll(ctx context.Context, rd *relayData, strea
 		}
 	}
 
-	var chans []*relay.RelayMediaChannel
+	var chans []relayLink
 	var allocs [][]byte
 	var names []string
 	for _, ep := range targets {
@@ -281,11 +281,16 @@ func (e *engine) runMedia(ctx context.Context, callID string, call *Call, callKe
 	}
 	e.mu.Unlock()
 
-	ch, err := e.connectAndAllocateAll(ctx, rd, streamSsrcs, inbound, !isGroup)
+	dial := e.connectAndAllocateAll
+	if e.dialRelays != nil {
+		dial = e.dialRelays
+	}
+	ch, err := dial(ctx, rd, streamSsrcs, inbound, !isGroup)
 	if err != nil {
 		return err
 	}
 	defer ch.Close()
+	ch.hold = mediaHold(call, inbound, isGroup)
 	allocateState := newGroupRelayAllocateStateWithHBHFEC(
 		ch.allocs[0],
 		rd.relayKeyASCII,
@@ -628,6 +633,8 @@ func (e *engine) runMedia(ctx context.Context, callID string, call *Call, callKe
 	// on relay connection and the relay learns our SSRC from our FIRST RTP — it won't
 	// bridge the peer's media until it sees our stream. So we send silence frames until the
 	// Player has real audio (nextFrame() == nil means send silence).
+	// The exception is a ringing inbound 1:1 call (mediaHold): nothing is pulled from the
+	// Player, encoded or sent before Answer, and sending starts on the next tick after it.
 	frameInterval := time.Duration(FrameSamples) * time.Second / SampleRate
 	go func() {
 		silence := make([]float32, FrameSamples)
@@ -639,6 +646,9 @@ func (e *engine) runMedia(ctx context.Context, callID string, call *Call, callKe
 			case <-ctx.Done():
 				return
 			case <-ticker.C:
+			}
+			if ch.held() {
+				continue
 			}
 			frame := silence
 			if player, _ := callPlayerSink(call); player != nil {
@@ -724,7 +734,7 @@ func (e *engine) runMedia(ctx context.Context, callID string, call *Call, callKe
 	vsender := &videoSender{
 		pipe: txVideoPipe, stream: rtp.NewVideoRtpStream(videoSelfSsrc, defaultVideoRtpStepSamples),
 		ch: ch, ssrc: videoSelfSsrc, callID: callID, keyframeRequired: true,
-		log: log, diag: e.c.diag,
+		log: log, diag: e.c.diag, held: ch.held,
 	}
 	txAppDataPipe, err := NewMediaPipeline(callKey, selfLID, peerLID, appDataSelfSsrc, FrameSamples, WithLogger(log))
 	if err != nil {
@@ -815,6 +825,9 @@ func (e *engine) runMedia(ctx context.Context, callID string, call *Call, callKe
 			case <-ctx.Done():
 				return
 			case now := <-ticker.C:
+				if ch.held() {
+					continue
+				}
 				nowMs := uint64(now.UnixMilli())
 				e.mu.Lock()
 				current := e.calls[callID]
@@ -1092,7 +1105,7 @@ func (e *engine) runMedia(ctx context.Context, callID string, call *Call, callKe
 				vh.Marker,
 				media.Payload,
 			)
-			if recoveryNeeded && shouldSendVideoPLI(lastVideoPLI, vh.Ssrc, time.Now()) {
+			if recoveryNeeded && !ch.held() && shouldSendVideoPLI(lastVideoPLI, vh.Ssrc, time.Now()) {
 				packet, feedbackErr := videoRtcp.pictureLossIndication(vh.Ssrc)
 				if feedbackErr == nil {
 					_, feedbackErr = ch.Send(packet)
@@ -1372,6 +1385,9 @@ type videoSender struct {
 	keyframeRequired bool
 	log              zerolog.Logger
 	diag             *diag.Recorder
+	// held, while true, drops access units before they consume a sequence number or
+	// the pending keyframe (see mediaHold); nil never holds.
+	held func() bool
 }
 
 type mediaSrtcpSender struct {
@@ -1598,7 +1614,7 @@ func (vs *videoSender) send(au []byte, duration time.Duration) {
 	}
 	vs.mu.Lock()
 	defer vs.mu.Unlock()
-	if vs.ch == nil {
+	if vs.ch == nil || vs.held != nil && vs.held() {
 		return
 	}
 	packets := vs.protectAccessUnitLocked(au, duration)

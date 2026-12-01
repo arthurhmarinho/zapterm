@@ -21,6 +21,10 @@ type Call struct {
 	// (Unix nanoseconds, 0 = never). Read by the error-ack guard in onCallAck.
 	lastInboundAudio atomic.Int64
 
+	// answerCalled: Answer was called. Until then an inbound 1:1 call sends no media
+	// (see mediaHold).
+	answerCalled atomic.Bool
+
 	mu                        sync.Mutex
 	phase                     CallPhase
 	player                    *Player
@@ -278,7 +282,9 @@ func (c *Call) IsReceivingVideo() bool {
 }
 
 // Answer accepts an inbound call (preaccept + accept) and brings media up. No-op error
-// if the call is not in a ringing state.
+// if the call is not in a ringing state. On a 1:1 call it releases the outbound media,
+// held while ringing, and sends the <accept> once the caller's <mute_v2> arrives or
+// after acceptMuteTimeout without one. Answering a 1:1 call twice is an error.
 func (c *Call) Answer() error { return c.eng.answer(c) }
 
 // Reject declines an inbound call.

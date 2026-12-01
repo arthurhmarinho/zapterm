@@ -37,6 +37,8 @@ type engine struct {
 	sendCallNode    func(context.Context, waBinary.Node) error
 	requestCallNode func(context.Context, waBinary.Node, string) (*waBinary.Node, error)
 	rawCallHookErr  error
+	// dialRelays replaces connectAndAllocateAll in tests; nil means the real relays.
+	dialRelays func(ctx context.Context, rd *relayData, streamSsrcs [9]uint32, inbound, multi bool) (*relayFanout, error)
 }
 
 // engineCall is the engine's per-call state: the public Call handle plus the inputs
@@ -74,8 +76,13 @@ type engineCall struct {
 	inviteSelfDevice  groupCallDevice
 	invitePeerDevice  groupCallDevice
 
-	// The callee <accept> is deferred until the caller's <mute_v2> arrives.
+	// The callee <accept> is deferred until the caller's <mute_v2> arrives, or until
+	// acceptTimer (armed by Answer) gives up waiting for it.
 	acceptPending bool
+	acceptTimer   *time.Timer
+	// acceptSend is held while the <accept> goes out, so that a local reject or hangup
+	// never puts its stanza ahead of it.
+	acceptSend sync.Mutex
 	// acceptSent flips once the <accept> is actually on the wire. Video-state
 	// stanzas sent before it are a sequence no real client produces, and phones
 	// react badly (observed: the caller's microphone goes silent while their
@@ -740,6 +747,7 @@ func (e *engine) answer(c *Call) error {
 		return fmt.Errorf("meowcaller: unknown call %s", c.id)
 	}
 	if m.group {
+		c.answerCalled.Store(true)
 		// Source of truth: https://github.com/purpshell/meowcaller/blob/676ebee3eca513b5348fab36cae5c560cc791238/datasheets/voip-group-invite-accept.md#L26-L45
 		accept, err := signaling.BuildActiveGroupAccept(c.id, m.creator, e.nextCallNodeID())
 		if err != nil {
@@ -752,11 +760,19 @@ func (e *engine) answer(c *Call) error {
 		e.maybeStartMedia(c.id)
 		return nil
 	}
+	if !c.answerCalled.CompareAndSwap(false, true) {
+		return fmt.Errorf("meowcaller: call %s was already answered", c.id)
+	}
 	c.setPhase(CallPhaseConnecting)
 	e.mu.Lock()
 	m.acceptPending = true
 	m.answered = true
 	muteSeen, from, creator, inbound := m.earlyMuteSeen, m.earlyMuteFrom, m.earlyMuteCreator, m.inboundSeen
+	// Not every caller sends <mute_v2> after the answer: without one the call would
+	// ring forever on their side.
+	if !muteSeen && m.direction == CallDirectionIncoming && e.calls[c.id] == m {
+		m.acceptTimer = time.AfterFunc(acceptMuteTimeout, func() { e.acceptWithoutMute(c.id, m) })
+	}
 	e.mu.Unlock()
 
 	e.maybeStartMedia(c.id)
@@ -771,6 +787,27 @@ func (e *engine) answer(c *Call) error {
 		}
 	}
 	return nil
+}
+
+// acceptMuteTimeout is how long Answer waits for the caller's <mute_v2> before sending
+// the <accept> anyway.
+var acceptMuteTimeout = 3 * time.Second
+
+// acceptWithoutMute sends the deferred <accept> when no <mute_v2> arrived in time.
+// sendAccept still sends it only once if one arrives now.
+func (e *engine) acceptWithoutMute(callID string, m *engineCall) {
+	e.mu.Lock()
+	if e.calls[callID] != m || !m.acceptPending {
+		e.mu.Unlock()
+		return
+	}
+	from, creator := m.from, m.creator
+	if creator.IsEmpty() {
+		creator = from
+	}
+	e.mu.Unlock()
+	e.c.log.Info().Str("call_id", callID).Dur("waited", acceptMuteTimeout).Msg("no mute_v2 after answer; sending accept")
+	e.sendAccept(callID, from, creator)
 }
 
 // acceptErrorAckGrace is how long an answered inbound call kept after an error ack
@@ -810,28 +847,10 @@ func audioSince(c *Call, t time.Time) bool {
 // sendAccept sends the deferred callee <accept> (once), in the WA-Web format (metadata +
 // single rate — the peer keeps the call alive with this; capability+both-rates fails).
 func (e *engine) sendAccept(callID string, to, creator types.JID) {
-	e.mu.Lock()
-	m := e.calls[callID]
-	if m == nil || !m.acceptPending {
-		e.mu.Unlock()
+	m := e.lookup(callID)
+	if m == nil || !e.transmitAccept(callID, m, to, creator) {
 		return
 	}
-	isVideo := m.localVideo || m.remoteVideo
-	m.acceptPending = false
-	e.mu.Unlock()
-
-	accept := signaling.BuildAccept(&signaling.AcceptParams{
-		CallID: callID, To: to, CallCreator: creator,
-		AudioRates: []string{"16000"},
-		Metadata:   waBinary.Attrs{"peer_abtest_bucket_id_list": "125208,94276"},
-		Video:      isVideo,
-	})
-	accept.Attrs["id"] = e.c.wa.DangerousInternals().GenerateRequestID()
-	if err := e.c.wa.DangerousInternals().SendNode(context.Background(), accept); err != nil {
-		e.c.log.Error().Err(err).Str("call_id", callID).Msg("send accept failed")
-		return
-	}
-	e.c.log.Info().Str("call_id", callID).Bool("video", isVideo).Msg("accepted (after mute_v2)")
 
 	// The accept is on the wire; release any camera toggle that arrived early.
 	e.mu.Lock()
@@ -857,6 +876,57 @@ func (e *engine) sendAccept(callID string, to, creator types.JID) {
 	}
 }
 
+// transmitAccept claims the pending <accept> of m and puts it on the wire, reporting
+// whether it went out. A call that already ended gets none.
+func (e *engine) transmitAccept(callID string, m *engineCall, to, creator types.JID) bool {
+	m.acceptSend.Lock()
+	defer m.acceptSend.Unlock()
+	e.mu.Lock()
+	if e.calls[callID] != m || !m.acceptPending {
+		e.mu.Unlock()
+		return false
+	}
+	isVideo := m.localVideo || m.remoteVideo
+	m.acceptPending = false
+	m.stopAcceptTimerLocked()
+	e.mu.Unlock()
+
+	accept := signaling.BuildAccept(&signaling.AcceptParams{
+		CallID: callID, To: to, CallCreator: creator,
+		AudioRates: []string{"16000"},
+		Metadata:   waBinary.Attrs{"peer_abtest_bucket_id_list": "125208,94276"},
+		Video:      isVideo,
+	})
+	if e.c.wa != nil {
+		accept.Attrs["id"] = e.c.wa.DangerousInternals().GenerateRequestID()
+	} else {
+		accept.Attrs["id"] = e.nextCallNodeID()
+	}
+	if err := e.transmitCallNode(context.Background(), accept); err != nil {
+		e.c.log.Error().Err(err).Str("call_id", callID).Msg("send accept failed")
+		return false
+	}
+	e.c.log.Info().Str("call_id", callID).Bool("video", isVideo).Msg("accepted")
+	return true
+}
+
+// stopAcceptTimerLocked cancels the wait for <mute_v2>; the caller holds e.mu.
+func (m *engineCall) stopAcceptTimerLocked() {
+	if m.acceptTimer != nil {
+		m.acceptTimer.Stop()
+		m.acceptTimer = nil
+	}
+}
+
+// waitAcceptSent waits for an <accept> that is going out right now. Called after
+// finishCall, no other one can start.
+func (m *engineCall) waitAcceptSent() {
+	if m != nil {
+		m.acceptSend.Lock()
+		defer m.acceptSend.Unlock()
+	}
+}
+
 // reject declines an inbound call.
 func (e *engine) reject(c *Call) error {
 	m := e.lookup(c.id)
@@ -867,6 +937,7 @@ func (e *engine) reject(c *Call) error {
 	rej := signaling.BuildReject(c.id, to, creator)
 	rej.Attrs["id"] = e.nextCallNodeID()
 	e.finishCall(c.id, "rejected")
+	m.waitAcceptSent()
 	if err := e.transmitCallNode(context.Background(), rej); err != nil {
 		return fmt.Errorf("send reject: %w", err)
 	}
@@ -883,6 +954,7 @@ func (e *engine) hangup(c *Call) error {
 	term := signaling.BuildTerminate(&signaling.TerminateParams{CallID: c.id, To: to, CallCreator: creator})
 	term.Attrs["id"] = e.nextCallNodeID()
 	e.finishCall(c.id, "hangup")
+	m.waitAcceptSent()
 	if err := e.transmitCallNode(context.Background(), term); err != nil {
 		return fmt.Errorf("send terminate: %w", err)
 	}
@@ -1437,6 +1509,7 @@ func (e *engine) finishCall(callID, reason string) {
 	m := e.calls[callID]
 	if m != nil {
 		delete(e.calls, callID)
+		m.stopAcceptTimerLocked()
 	}
 	var cancel, waitingRoomCancel context.CancelFunc
 	var call *Call

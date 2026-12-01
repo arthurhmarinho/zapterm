@@ -49,6 +49,32 @@ import do whatsmeow e o `Player` recortando os quadros em `FrameSamples`.
    `audioPlayoutBuffer` real, por que o zapterm põe um sink que joga fora
    (`internal/voice.Discard`) enquanto a chamada toca. Mantenha-o ao
    atualizar.
+6. **Áudio retido até atender** (chamada 1:1 recebida), com testes em
+   `media_hold_test.go`.
+
+   *Motivo:* com a mídia começando já na oferta (PR #43), o servidor mandava
+   `accepted_elsewhere` aos outros aparelhos 1 a 2 s depois da oferta, antes do
+   `Answer`. A suspeita, **ainda não confirmada com chamada real**, é o RTP de
+   silêncio do "Send loop": para o servidor, este aparelho teria atendido.
+
+   - Até `Answer`, continuam preaccept, DTLS/SCTP, allocate em todos os relays,
+     keepalive/STUN e a recepção, mas não sai nenhum RTP nem RTCP (áudio, sender
+     reports, PLI, vídeo, reações). `relayFanout` recusa tudo o que não é STUN;
+     cada emissor também confere antes (`mediaHold`), para não consumir o
+     `Player`, números de sequência, índice SRTCP nem o keyframe pendente.
+     Chamadas feitas e de grupo não mudam.
+   - Sem `<mute_v2>`, o `<accept>` sai `acceptMuteTimeout` (3 s) depois do
+     `Answer`, uma vez só. Encerrar antes cancela o prazo; `Reject` e `Hangup`
+     esperam um accept que já esteja saindo, para não passarem à frente dele.
+   - Um segundo `Answer` numa chamada 1:1 passou a ser erro.
+   - Para testar sem rede: `relayFanout` usa a interface `relayLink` e
+     `engine.dialRelays` troca a conexão. O `<accept>` sai por
+     `transmitCallNode`, como as demais stanzas.
+
+   *Cuidado:* o comentário do "Send loop" diz que o relay só repassa a mídia do
+   outro lado depois de ver o nosso RTP. Se for assim, não chega áudio enquanto
+   toca (o que `internal/voice.Discard` cobre) e a chamada só vira ativa depois
+   do `Answer`. Só uma chamada real mostra.
 
 `mlow/internal/tables/tables.proto` mantém o `go_package` original, igual ao
 descritor dentro do `tables.pb.go` gerado.

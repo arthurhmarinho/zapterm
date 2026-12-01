@@ -19,13 +19,16 @@ import (
 // outcome irrelevant. WhatsApp Web callers never migrate, which is why
 // single-relay binding appeared to work when tested from web.
 type relayFanout struct {
-	chans  []*relay.RelayMediaChannel
+	chans  []relayLink
 	allocs [][]byte
 	names  []string
 
 	packets   chan []byte
 	done      chan struct{}
 	closeOnce sync.Once
+	// hold, while it returns true, lets only STUN out (see mediaHold). Set before the
+	// media goroutines start; nil never holds.
+	hold func() bool
 
 	mu     sync.Mutex
 	closed bool
@@ -39,9 +42,37 @@ const fanoutBacklog = 256
 
 var errFanoutClosed = errors.New("meowcaller: relay fanout closed")
 
+// errMediaHeld: an RTP or RTCP packet was refused because the call is not answered.
+var errMediaHeld = errors.New("meowcaller: media is held until the call is answered")
+
+// relayLink is one relay connection; *relay.RelayMediaChannel outside tests.
+type relayLink interface {
+	Send(data []byte) (int, error)
+	Recv(buf []byte) (int, error)
+	Close() error
+}
+
+// mediaHold reports whether outbound media must still be held back. Only an inbound
+// 1:1 call is ever held, until Answer is called: the relay setup, STUN and reception
+// run from the offer on, but any RTP or RTCP sent while ringing is held. The release
+// is one-way, so a sender that saw false may go on and send.
+func mediaHold(call *Call, inbound, group bool) func() bool {
+	return func() bool {
+		return inbound && !group && call != nil && !call.answerCalled.Load()
+	}
+}
+
+func (f *relayFanout) held() bool { return f.hold != nil && f.hold() }
+
+// blocks is the choke point behind the per-sender checks: while held, every packet
+// that is not STUN is refused, whoever sends it.
+func (f *relayFanout) blocks(data []byte) bool {
+	return f.held() && relay.ClassifyRelayPacket(data) != relay.RelayPacketStun
+}
+
 // newRelayFanout takes ownership of the channels and their matching per-relay
 // allocate payloads, and starts one reader per channel.
-func newRelayFanout(chans []*relay.RelayMediaChannel, allocs [][]byte, names []string) *relayFanout {
+func newRelayFanout(chans []relayLink, allocs [][]byte, names []string) *relayFanout {
 	// Source of truth: https://github.com/JotaDev66/WaCalls/blob/edeb31f0427aba896639db503153b777a405eccf/internal/voip/transport/sctprelay.go#L105-L127
 	f := &relayFanout{
 		chans:   chans,
@@ -57,7 +88,7 @@ func newRelayFanout(chans []*relay.RelayMediaChannel, allocs [][]byte, names []s
 	return f
 }
 
-func (f *relayFanout) readLoop(ch *relay.RelayMediaChannel) {
+func (f *relayFanout) readLoop(ch relayLink) {
 	buf := make([]byte, 2048)
 	for {
 		n, err := ch.Recv(buf)
@@ -95,6 +126,9 @@ func (f *relayFanout) readerExited() {
 // the others simply discard.
 func (f *relayFanout) Send(data []byte) (int, error) {
 	// Source of truth: https://github.com/JotaDev66/WaCalls/blob/edeb31f0427aba896639db503153b777a405eccf/internal/voip/transport/sctprelay.go#L345-L355
+	if f.blocks(data) {
+		return 0, errMediaHeld
+	}
 	f.mu.Lock()
 	if f.closed {
 		f.mu.Unlock()
@@ -173,6 +207,9 @@ func (f *relayFanout) ResendAllocates() error {
 // PrimarySend writes to the first relay only. The experimental group-call path
 // keeps its original single-relay semantics; only 1:1 calls fan out.
 func (f *relayFanout) PrimarySend(data []byte) (int, error) {
+	if f.blocks(data) {
+		return 0, errMediaHeld
+	}
 	f.mu.Lock()
 	if f.closed || len(f.chans) == 0 {
 		f.mu.Unlock()
