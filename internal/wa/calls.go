@@ -20,6 +20,12 @@ import (
 // chamada acabou. Cada uma vira uma linha na conversa que muda de estado:
 // tocando → atendida no celular (com a duração), recusada ou perdida.
 //
+// Os eventos de outros aparelhos não chegam numa ordem fixa. Atender no
+// celular gera CallAccept e CallTerminate "accepted_elsewhere", um logo depois
+// do outro, em qualquer ordem. E a recusa de um aparelho pode ser seguida,
+// segundos depois, pelo atendimento em outro: por isso a recusada de fora fica
+// guardada por um tempo (declined), para ser corrigida.
+//
 // As TUIs acompanham o estado ao vivo (OpCalls e EvCall). Cada mudança é
 // enviada com callsMu travado, para os eventos saírem na ordem em que o
 // estado mudou.
@@ -31,20 +37,36 @@ type liveCall struct {
 	name     string
 	video    bool
 	offered  time.Time   // quando começou a tocar
-	expiry   *time.Timer // limite de toque (callRingLimit)
+	expiry   *time.Timer // limite de toque (callRingLimit) ou de guarda (callHoldLimit)
 	expired  bool        // passou do limite: não está mais tocando
 	notif    uint32      // notificação "tocando" (0 = não mostrou)
 	accepted time.Time   // atendida em algum aparelho
-	rejected bool
+	declined bool        // recusada em outro aparelho: guardada para correção
+	rejected bool        // recusada aqui: definitivo
+}
+
+// ringing: a chamada está tocando e ainda dá para recusar.
+func (lc *liveCall) ringing() bool {
+	return lc.accepted.IsZero() && !lc.rejected && !lc.declined && !lc.expired
 }
 
 // callRingLimit: depois disso a chamada não está mais tocando, mesmo que o fim
 // não tenha chegado.
 var callRingLimit = 2 * time.Minute
 
+// callHoldLimit: por quanto tempo a chamada recusada em outro aparelho espera
+// um atendimento que a corrija (visto no log: 16 s).
+var callHoldLimit = 2 * time.Minute
+
+// Motivos de CallTerminate que dizem o que outro aparelho seu fez.
+const (
+	reasonAcceptedElsewhere = "accepted_elsewhere"
+	reasonRejectedElsewhere = "rejected_elsewhere"
+)
+
 var (
 	callsMu sync.Mutex
-	calls   = map[string]*liveCall{} // call-id → chamada tocando ou em andamento
+	calls   = map[string]*liveCall{} // call-id → chamada tocando, em andamento ou guardada
 )
 
 // Estados da linha da chamada.
@@ -116,7 +138,7 @@ func (d *Daemon) onCallOffer(e *events.CallOffer) {
 		id := d.notify(m, from, c.Name, "reject", "Recusar")
 		callsMu.Lock()
 		_, live := calls[e.CallID]
-		done := !live || !lc.accepted.IsZero() || lc.rejected
+		done := !live || !lc.accepted.IsZero() || lc.rejected || lc.declined
 		if !done {
 			lc.notif = id
 		}
@@ -166,8 +188,8 @@ func (d *Daemon) broadcastCall(id string, lc *liveCall, state string, since time
 	d.srv.Broadcast(ipc.EvCall, ipcCall(id, lc, state, since))
 }
 
-// stopRinging cancela o limite de toque; exige callsMu travado.
-func (lc *liveCall) stopRinging() {
+// stopTimer cancela o limite de toque ou de guarda; exige callsMu travado.
+func (lc *liveCall) stopTimer() {
 	if lc.expiry != nil {
 		lc.expiry.Stop()
 	}
@@ -181,11 +203,10 @@ func (d *Daemon) ongoingCalls() []ipc.Call {
 	out := []ipc.Call{}
 	for id, lc := range calls {
 		switch {
-		case lc.rejected:
-		case !lc.accepted.IsZero():
-			out = append(out, ipcCall(id, lc, ipc.CallAnswered, lc.accepted))
-		case !lc.expired:
+		case lc.ringing():
 			out = append(out, ipcCall(id, lc, ipc.CallRinging, lc.offered))
+		case !lc.accepted.IsZero() && !lc.rejected:
+			out = append(out, ipcCall(id, lc, ipc.CallAnswered, lc.accepted))
 		}
 	}
 	slices.SortFunc(out, func(a, b ipc.Call) int {
@@ -194,14 +215,17 @@ func (d *Daemon) ongoingCalls() []ipc.Call {
 	return out
 }
 
-// onCallAccept: atendida em algum aparelho seu (o celular).
+// onCallAccept: atendida em algum aparelho seu (o celular). Corrige a que
+// outro aparelho tinha recusado. Depois do fim ou da recusa daqui, a chamada
+// não está mais na lista e nada muda.
 func (d *Daemon) onCallAccept(e *events.CallAccept) {
 	d.log.Info("chamada atendida", "call", e.CallID, "from", e.From)
 	callsMu.Lock()
 	lc := calls[e.CallID]
 	if lc != nil && lc.accepted.IsZero() {
 		lc.accepted = time.Now()
-		lc.stopRinging()
+		lc.declined = false
+		lc.stopTimer()
 		d.broadcastCall(e.CallID, lc, ipc.CallAnswered, lc.accepted)
 	}
 	callsMu.Unlock()
@@ -212,16 +236,49 @@ func (d *Daemon) onCallAccept(e *events.CallAccept) {
 	d.applyUpdate(lc.chat, lc.msgID, "other", callText(lc.video, callAnswered, 0), false, true)
 }
 
-// onCallReject: recusada em outro aparelho seu.
+// onCallReject: recusada em outro aparelho seu. A linha já mostra "recusada",
+// mas a chamada fica guardada: outro aparelho ainda pode atender. Se já foi
+// atendida, a recusa de um aparelho não muda nada.
 func (d *Daemon) onCallReject(e *events.CallReject) {
 	d.log.Info("chamada recusada", "call", e.CallID, "from", e.From)
-	d.finishCall(e.CallID, callRejected)
+	callsMu.Lock()
+	lc := calls[e.CallID]
+	if lc == nil || lc.declined || !lc.accepted.IsZero() {
+		callsMu.Unlock()
+		return
+	}
+	lc.declined = true
+	lc.stopTimer()
+	lc.expiry = time.AfterFunc(callHoldLimit, func() { forgetCall(e.CallID, lc) })
+	d.broadcastCall(e.CallID, lc, ipc.CallEnded, time.Now())
+	callsMu.Unlock()
+	d.closeCallNotif(lc)
+	d.applyUpdate(lc.chat, lc.msgID, "other", callText(lc.video, callRejected, 0), false, true)
 }
 
-// onCallTerminate: a chamada acabou. Sem ninguém atender, foi perdida.
+// forgetCall tira do mapa a chamada guardada que ninguém corrigiu.
+func forgetCall(id string, lc *liveCall) {
+	callsMu.Lock()
+	defer callsMu.Unlock()
+	if calls[id] == lc && lc.declined {
+		delete(calls, id)
+	}
+}
+
+// onCallTerminate: a chamada acabou para este aparelho. O motivo pode dizer o
+// que outro fez; sem isso e sem ninguém atender, foi perdida.
 func (d *Daemon) onCallTerminate(e *events.CallTerminate) {
 	d.log.Info("chamada terminou", "call", e.CallID, "from", e.From, "reason", e.Reason)
-	d.finishCall(e.CallID, "")
+	state := ""
+	switch e.Reason {
+	case reasonAcceptedElsewhere:
+		// Sem duração: este fim chega quando a chamada é atendida, não quando
+		// ela acaba.
+		state = callAnswered
+	case reasonRejectedElsewhere:
+		state = callRejected
+	}
+	d.finishCall(e.CallID, state)
 }
 
 // finishCall tira a chamada da lista e grava como ela acabou (state ""
@@ -230,15 +287,22 @@ func (d *Daemon) finishCall(callID, state string) {
 	callsMu.Lock()
 	lc := calls[callID]
 	delete(calls, callID)
+	declined := false
 	if lc != nil {
-		lc.stopRinging()
-		d.broadcastCall(callID, lc, ipc.CallEnded, time.Now())
+		declined = lc.declined
+		lc.stopTimer()
+		if !declined { // a guardada já saiu da tela como encerrada
+			d.broadcastCall(callID, lc, ipc.CallEnded, time.Now())
+		}
 	}
 	callsMu.Unlock()
 	if lc == nil {
 		return
 	}
 	state, dur := callOutcome(lc, state, time.Now())
+	if declined && state == callRejected {
+		return // a linha já diz isso
+	}
 	text := callText(lc.video, state, dur)
 	d.applyUpdate(lc.chat, lc.msgID, "other", text, false, true)
 	if state != callMissed {
@@ -268,7 +332,7 @@ func callOutcome(lc *liveCall, state string, now time.Time) (string, time.Durati
 	switch {
 	case state != "":
 		return state, 0
-	case lc.rejected:
+	case lc.rejected || lc.declined:
 		return callRejected, 0
 	case !lc.accepted.IsZero():
 		return callAnswered, now.Sub(lc.accepted)
@@ -289,15 +353,17 @@ func (d *Daemon) closeCallNotif(lc *liveCall) {
 var errNoCall = errors.New("essa chamada já terminou")
 
 // rejectCall recusa a chamada que está tocando: a da mensagem msgID, ou
-// (msgID vazio) a que estiver tocando na conversa.
+// (msgID vazio) a mais recente que estiver tocando na conversa.
 func (d *Daemon) rejectCall(ctx context.Context, chat, msgID string) error {
 	callsMu.Lock()
 	var id string
 	var lc *liveCall
 	for k, c := range calls {
-		if c.chat == chat && (msgID == "" || c.msgID == msgID) && c.accepted.IsZero() && !c.rejected {
+		if c.chat != chat || msgID != "" && c.msgID != msgID || !c.ringing() {
+			continue
+		}
+		if lc == nil || c.offered.After(lc.offered) || c.offered.Equal(lc.offered) && k > id {
 			id, lc = k, c
-			break
 		}
 	}
 	callsMu.Unlock()

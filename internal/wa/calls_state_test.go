@@ -49,7 +49,7 @@ func daemonComChamadas(t *testing.T) *callDaemon {
 	t.Cleanup(func() {
 		callsMu.Lock()
 		for _, lc := range calls {
-			lc.stopRinging()
+			lc.stopTimer()
 		}
 		clear(calls)
 		callsMu.Unlock()
