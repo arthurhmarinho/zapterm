@@ -344,6 +344,33 @@ func TestOutboundCallMediaIsUnchanged(t *testing.T) {
 	}
 }
 
+// A relay that has nothing more to say must not keep the media loop, and its
+// connections, alive after the call ended.
+func TestEndingTheCallClosesTheRelayLinks(t *testing.T) {
+	for name, end := range map[string]func(*engine, *Call) error{
+		"hangup":    func(_ *engine, call *Call) error { return call.Hangup() },
+		"peer ends": func(eng *engine, _ *Call) error { eng.onTerminate("CID", "timeout"); return nil },
+	} {
+		t.Run(name, func(t *testing.T) {
+			eng, call, _ := testEngineWithIncomingCall()
+			eng.sendCallNode = (&stanzas{}).send
+			link := startFakeMedia(t, eng)
+			waitFor(t, time.Second, "the media senders", func() bool {
+				v, a := mediaSenders(eng)
+				return v != nil && a != nil
+			})
+			if err := end(eng, call); err != nil {
+				t.Fatal(err)
+			}
+			select {
+			case <-link.closed:
+			case <-time.After(time.Second):
+				t.Fatal("the relay link stayed open after the call ended")
+			}
+		})
+	}
+}
+
 func setAcceptMuteTimeout(t *testing.T, d time.Duration) {
 	old := acceptMuteTimeout
 	acceptMuteTimeout = d

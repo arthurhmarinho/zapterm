@@ -290,6 +290,10 @@ func (e *engine) runMedia(ctx context.Context, callID string, call *Call, callKe
 		return err
 	}
 	defer ch.Close()
+	// The receive loop below blocks in Recv, which ctx cannot interrupt: without this
+	// a quiet relay would keep the loop and its connections open after the call ends.
+	stopClose := context.AfterFunc(ctx, func() { _ = ch.Close() })
+	defer stopClose()
 	ch.hold = mediaHold(call, inbound, isGroup)
 	allocateState := newGroupRelayAllocateStateWithHBHFEC(
 		ch.allocs[0],

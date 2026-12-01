@@ -75,6 +75,10 @@ import do whatsmeow e o `Player` recortando os quadros em `FrameSamples`.
    outro lado depois de ver o nosso RTP. Se for assim, não chega áudio enquanto
    toca (o que `internal/voice.Discard` cobre) e a chamada só vira ativa depois
    do `Answer`. Só uma chamada real mostra.
+7. O fim da chamada fecha os relays (`context.AfterFunc` em `runMedia`). O laço
+   de recepção fica parado em `Recv`, que o cancelamento não interrompe: com o
+   relay calado, ele e as conexões ficavam abertos depois de desligar. Teste:
+   `TestEndingTheCallClosesTheRelayLinks`.
 
 `mlow/internal/tables/tables.proto` mantém o `go_package` original, igual ao
 descritor dentro do `tables.pb.go` gerado.
