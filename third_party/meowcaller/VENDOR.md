@@ -45,6 +45,10 @@ import do whatsmeow e o `Player` recortando os quadros em `FrameSamples`.
    **ao mexer em `mlow/`, rode os testes na cópia completa do fork**.
 4. `source.go`: removidos `MP3File` e `OpusFile` (e o exemplo com MP3 no
    README), para não trazer `go-mp3` e `pion/opus`.
+5. Acrescentado `discard_playout_test.go`, que prova, com o
+   `audioPlayoutBuffer` real, por que o zapterm põe um sink que joga fora
+   (`internal/voice.Discard`) enquanto a chamada toca. Mantenha-o ao
+   atualizar.
 
 `mlow/internal/tables/tables.proto` mantém o `go_package` original, igual ao
 descritor dentro do `tables.pb.go` gerado.
