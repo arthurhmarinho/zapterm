@@ -233,10 +233,14 @@ func (a *answering) answer() {
 	}
 }
 
-// ended confere o fim: evento, microfone fechado e a linha.
+// ended confere o fim: evento, microfone fechado e a linha. O evento sai antes
+// de o microfone fechar e de a linha ser gravada, então os dois são esperados.
 func (a *answering) ended(line string) {
 	a.t.Helper()
 	a.expect(ipc.CallEnded)
+	for deadline := time.Now().Add(3 * time.Second); (a.audio.micOpen() || a.line() != line) && time.Now().Before(deadline); {
+		time.Sleep(10 * time.Millisecond)
+	}
 	if a.audio.micOpen() {
 		a.t.Fatal("o microfone ficou aberto")
 	}
