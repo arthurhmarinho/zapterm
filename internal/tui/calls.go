@@ -97,16 +97,29 @@ func (m *model) canCallChat() bool {
 		(m.me == "" || c.JID != m.me) && !m.inCall()
 }
 
-// callButton é o botão no cabeçalho ("" = não há).
+// callButton é o botão no cabeçalho ("" = não há): uma pílula discreta, que
+// fica vermelha enquanto espera a confirmação.
 func (m *model) callButton() string {
 	switch {
 	case !m.canCallChat():
 		return ""
 	case m.callIsArmed():
-		return fg(cDanger).Bold(true).Render("📞 confirmar")
+		return pill(callLabel("confirmar?"), cChipOnFg, cDanger, cBgPanel, true)
 	}
-	return sGreen.Bold(true).Render("📞 ligar")
+	return pill(callLabel("ligar"), cText, cOtherBorder, cBgPanel, false)
 }
+
+// callLabel é o miolo do botão. Sem Nerd Font vai só a palavra: "[tel]"
+// dentro do botão só atrapalharia.
+func callLabel(word string) string {
+	if icons.pillL == "" {
+		return word
+	}
+	return " " + icons.phone + "  " + word + " "
+}
+
+// callMark abre o texto da barra de chamada.
+func callMark() string { return icons.phone + "  " }
 
 func (m *model) callIsArmed() bool {
 	return m.callArmed != "" && m.callArmed == m.active && time.Since(m.callArmedAt) < callConfirm
@@ -209,10 +222,10 @@ func (m *model) callBar(now time.Time) string {
 	}
 	name := ansi.Truncate(c.Name, 24, "…")
 	if c.Here && c.State == ipc.CallCalling {
-		return sGreen.Bold(true).Render("📞 ligando para "+name+"…") + sText.Render(" · "+keyFor("call_hangup")+" cancela")
+		return sGreen.Bold(true).Render(callMark()+"ligando para "+name+"…") + sText.Render(" · "+keyFor("call_hangup")+" cancela")
 	}
 	if !c.Here {
-		return sGreen.Bold(true).Render("📞 "+name+" está ligando") + sText.Render(
+		return sGreen.Bold(true).Render(callMark()+name+" está ligando") + sText.Render(
 			" · "+keyFor("call_answer")+" atende · "+keyFor("call_hangup")+" recusa")
 	}
 	secs := max(0, int(now.Sub(time.UnixMilli(c.Since)).Seconds()))
@@ -220,7 +233,7 @@ func (m *model) callBar(now time.Time) string {
 	if c.Muted {
 		mute, state = " volta o som", fg(cDanger).Bold(true).Render(" · MUDO")
 	}
-	bar := sGreen.Bold(true).Render(fmt.Sprintf("📞 em ligação com %s %d:%02d", name, secs/60, secs%60)) + state
+	bar := sGreen.Bold(true).Render(callMark()+fmt.Sprintf("em ligação com %s %d:%02d", name, secs/60, secs%60)) + state
 	if c.Note != "" {
 		return bar + fg(cDanger).Render(" · "+c.Note) + sText.Render(" · "+keyFor("call_hangup")+" desliga")
 	}

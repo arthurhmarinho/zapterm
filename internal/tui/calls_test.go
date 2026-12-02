@@ -379,7 +379,10 @@ func clickCall(t *testing.T, m *model) tea.Cmd {
 	t.Helper()
 	g := m.geom()
 	line := strings.Split(header(m), "\n")[callButtonY]
-	i := strings.Index(line, "📞")
+	i := strings.Index(line, "ligar")
+	if i < 0 {
+		i = strings.Index(line, "confirmar")
+	}
 	if i < 0 {
 		t.Fatalf("sem botão: %q", header(m))
 	}
@@ -400,7 +403,7 @@ func TestSemAOpcaoNaoHaBotaoDeLigar(t *testing.T) {
 		t.Fatalf("pedidos: %v", d.ops())
 	}
 	m.onStatus(ipc.Status{State: "online", CanCall: true})
-	if !strings.Contains(header(m), "📞 ligar") {
+	if !strings.Contains(header(m), "ligar") {
 		t.Fatalf("cabeçalho: %q", header(m))
 	}
 	for _, line := range strings.Split(header(m), "\n") {
@@ -416,6 +419,38 @@ func TestSemAOpcaoNaoHaBotaoDeLigar(t *testing.T) {
 		m.active, m.activeChat = chat.JID, chat
 		if strings.Contains(header(m), "ligar") || m.askCall() != nil {
 			t.Errorf("%s: tem botão", name)
+		}
+	}
+}
+
+// O botão é uma pílula sem emoji, e o clique pega de uma ponta à outra, com e
+// sem Nerd Font.
+func TestBotaoDeLigarDesenhoEClique(t *testing.T) {
+	for _, plain := range []bool{false, true} {
+		semIcones(t, plain)
+		m, _ := tuiComChamadas(t, semChamadas)
+		m.onStatus(ipc.Status{State: "online", CanCall: true})
+		button := ansi.Strip(m.callButton())
+		if strings.Contains(button, "📞") || strings.Contains(button, "[tel]") {
+			t.Fatalf("plain=%v: botão %q", plain, button)
+		}
+		line := strings.Split(header(m), "\n")[callButtonY]
+		i := strings.Index(line, button)
+		if i < 0 {
+			t.Fatalf("plain=%v: botão %q fora do cabeçalho: %q", plain, button, line)
+		}
+		first := m.geom().chatX + ansi.StringWidth(line[:i])
+		for _, x := range []int{first, first + ansi.StringWidth(button) - 1} {
+			m.callArmed = ""
+			m.onClick(tea.MouseClickMsg{X: x, Y: callButtonY, Button: tea.MouseLeft})
+			if !m.callIsArmed() {
+				t.Errorf("plain=%v: clique em x=%d não pegou o botão", plain, x)
+			}
+		}
+		for _, l := range strings.Split(header(m), "\n") {
+			if w := ansi.StringWidth(l); w != m.geom().chatW {
+				t.Errorf("plain=%v: linha com %d colunas, quer %d: %q", plain, w, m.geom().chatW, l)
+			}
 		}
 	}
 }
@@ -471,7 +506,7 @@ func TestBarraEnquantoChama(t *testing.T) {
 	if got := footer(m); !strings.Contains(got, "ligando para Fulana…") || !strings.Contains(got, "alt+b cancela") {
 		t.Fatalf("barra: %q", got)
 	}
-	if strings.Contains(header(m), "📞 ligar") {
+	if strings.Contains(header(m), "ligar") {
 		t.Fatal("o botão continua durante a ligação")
 	}
 	press(m, 'b')()

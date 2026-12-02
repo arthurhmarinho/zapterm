@@ -352,8 +352,8 @@ answer = true
 e `zapterm restart`. **Use fone:** não há cancelamento de eco. Entram o
 microfone e a saída padrão do PipeWire ou PulseAudio, pelo GStreamer.
 
-**Para ligar**, abra a conversa da pessoa e clique em `📞 ligar` no
-cabeçalho (ou `alt+t`). O botão vira `📞 confirmar`: um segundo clique, em
+**Para ligar**, abra a conversa da pessoa e clique no botão `ligar` no
+cabeçalho (ou `alt+t`). O botão vira `confirmar?`: um segundo clique, em
 até 5 segundos, faz a ligação. Sem ninguém atender em 1 minuto, ela é
 cancelada. Não há som de "chamando"; a barra de baixo mostra o andamento.
 
