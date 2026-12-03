@@ -76,7 +76,7 @@ func (d *Daemon) deleteChat(ctx context.Context, chat string) error {
 		}
 	}
 	ts, key := d.lastKey(chat, jid, target)
-	if err := d.cli.SendAppState(ctx, appstate.BuildDeleteChat(target, ts, key, true)); err != nil {
+	if err := d.sendAppState(ctx, appstate.BuildDeleteChat(target, ts, key, true)); err != nil {
 		return fmt.Errorf("avisando o WhatsApp: %w", err)
 	}
 	if err := d.st.DeleteChat(chat); err != nil {
@@ -101,7 +101,7 @@ func (d *Daemon) clearChat(ctx context.Context, chat string) error {
 		}
 	}
 	ts, key := d.lastKey(chat, jid, target)
-	if err := d.cli.SendAppState(ctx, buildClearChat(target, ts, key, true)); err != nil {
+	if err := d.sendAppState(ctx, buildClearChat(target, ts, key, true)); err != nil {
 		return fmt.Errorf("avisando o WhatsApp: %w", err)
 	}
 	upTo := ts.UnixMilli()

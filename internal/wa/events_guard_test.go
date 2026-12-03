@@ -37,8 +37,6 @@ var eventosIgnorados = map[string]string{
 	"NotifyAccountReachoutTimelock": "limite de falar com desconhecidos; o envio já devolve o erro",
 	"UnarchiveChatsSetting":         "arquivada conta sempre como silenciada",
 	"LabelAssociationMessage":       "etiquetas em mensagens não são mostradas",
-	"AppStateSyncComplete":          "refreshAppState avisa ao terminar",
-	"AppStateSyncError":             "o whatsmeow registra e tenta de novo",
 	"CallPreAccept":                 "andamento da chamada; CallAccept e CallTerminate bastam",
 	"CallTransport":                 "transporte da mídia, que fica no celular",
 	"CallOfferNotice":               "chamada em grupo: o celular avisa",

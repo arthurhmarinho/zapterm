@@ -90,7 +90,7 @@ func (d *Daemon) setMe(ctx context.Context, key, value string) error {
 		if value == "" || len([]rune(value)) > 25 {
 			return errors.New("o nome precisa ter de 1 a 25 letras")
 		}
-		if err := d.cli.SendAppState(ctx, appstate.BuildSettingPushName(value)); err != nil {
+		if err := d.sendAppState(ctx, appstate.BuildSettingPushName(value)); err != nil {
 			return err
 		}
 		d.cli.Store.PushName = value

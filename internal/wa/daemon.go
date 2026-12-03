@@ -14,6 +14,7 @@ import (
 
 	"github.com/mdp/qrterminal/v3"
 	"go.mau.fi/whatsmeow"
+	"go.mau.fi/whatsmeow/appstate"
 	"go.mau.fi/whatsmeow/proto/waE2E"
 	"go.mau.fi/whatsmeow/proto/waHistorySync"
 	"go.mau.fi/whatsmeow/store/sqlstore"
@@ -67,6 +68,10 @@ type Daemon struct {
 	groupInfoFn func(context.Context, types.JID) (*types.GroupInfo, error)
 	decReactFn  func(context.Context, *events.Message) (*waE2E.ReactionMessage, error)
 	decSecretFn func(context.Context, *events.Message) (*waE2E.Message, error)
+	appStateFn  func(context.Context, appstate.PatchInfo) error
+	recoveryFn  func(context.Context, appstate.WAPatchName) error // o pedido de cópia ao celular
+
+	recovery recoveries // cópias do app state pedidas ao celular (appstaterecovery.go)
 
 	callAudioFn func(onFail func(string)) (callMic, callSpeaker, error) // o áudio falso dos testes
 	// dialCall liga para alguém; nil = ligar desligado.
@@ -340,6 +345,10 @@ func (d *Daemon) onEvent(evt any) {
 		d.pushChat(d.normalize(ctx, e.JID).String())
 	case *events.Pin:
 		d.pushChat(d.normalize(ctx, e.JID).String())
+	case *events.AppStateSyncError:
+		d.onAppStateSyncError(e)
+	case *events.AppStateSyncComplete:
+		d.onAppStateSyncComplete(e)
 	case *events.AppState:
 		if !d.onLockChat(e) {
 			d.onAppState(e)

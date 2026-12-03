@@ -37,8 +37,7 @@ func (d *Daemon) refreshAppState() {
 		go func() {
 			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 			defer cancel()
-			d.cli.EmitAppStateEventsOnFullSync = true
-			defer func() { d.cli.EmitAppStateEventsOnFullSync = false }()
+			defer d.recovery.holdEvents(&d.cli.EmitAppStateEventsOnFullSync)()
 			for _, name := range []appstate.WAPatchName{appstate.WAPatchRegularLow, appstate.WAPatchRegularHigh, appstate.WAPatchRegular} {
 				if err := d.cli.FetchAppState(ctx, name, true, false); err != nil {
 					d.log.Warn("app state", "patch", name, "err", err)

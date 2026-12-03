@@ -220,7 +220,7 @@ func (d *Daemon) deleteForMe(ctx context.Context, chat, msgID string) error {
 			}},
 		}},
 	}
-	if err := d.cli.SendAppState(ctx, patch); err != nil {
+	if err := d.sendAppState(ctx, patch); err != nil {
 		return fmt.Errorf("avisando o WhatsApp: %w", err)
 	}
 	d.removeLocal(chat, msgID)
@@ -269,7 +269,7 @@ func (d *Daemon) star(ctx context.Context, chat, msgID string, starred bool) err
 			return err
 		}
 	}
-	if err := d.cli.SendAppState(ctx, appstate.BuildStar(target, sender, msgID, m.FromMe, starred)); err != nil {
+	if err := d.sendAppState(ctx, appstate.BuildStar(target, sender, msgID, m.FromMe, starred)); err != nil {
 		return fmt.Errorf("avisando o WhatsApp: %w", err)
 	}
 	if changed, _ := d.st.SetStarred(chat, msgID, starred); changed {
