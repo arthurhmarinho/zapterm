@@ -11,6 +11,8 @@ import (
 
 	"go.mau.fi/whatsmeow"
 	"go.mau.fi/whatsmeow/appstate"
+	"go.mau.fi/whatsmeow/types"
+	"go.mau.fi/whatsmeow/types/events"
 )
 
 // recusa imita o erro do SendAppState: o código só vem no texto.
@@ -107,6 +109,27 @@ func TestEventosLigadosEnquantoAlguemPrecisa(t *testing.T) {
 	copia()
 	if ligado {
 		t.Fatal("ninguém mais precisa dos eventos")
+	}
+}
+
+func TestColecaoRecuperadaDispensaCargaCompleta(t *testing.T) {
+	d, _ := daemonPareado(t)
+	low := appstate.WAPatchRegularLow
+	d.onAppStateSyncComplete(&events.AppStateSyncComplete{Name: low})
+	if !d.needsFullSync(low) {
+		t.Fatal("carga completa comum não dispensa a próxima")
+	}
+	d.onAppStateSyncComplete(&events.AppStateSyncComplete{Name: low, Recovery: true})
+	if d.needsFullSync(low) {
+		t.Fatal("a carga completa apagaria o estado recuperado")
+	}
+	if !d.needsFullSync(appstate.WAPatchRegularHigh) {
+		t.Fatal("a marca é por coleção")
+	}
+	outro := types.NewADJID("5511900000000", 0, 8)
+	d.cli.Store.ID = &outro
+	if !d.needsFullSync(low) {
+		t.Fatal("pareado de novo, a carga completa volta a valer")
 	}
 }
 

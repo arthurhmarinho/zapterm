@@ -31,7 +31,8 @@ var appStateOnce sync.Once
 
 // refreshAppState pede de novo a carga completa dos patches de
 // configurações, desta vez emitindo eventos, uma vez por execução do
-// daemon. Reaplicar fixados/arquivados/mudo é idempotente.
+// daemon. Reaplicar fixados/arquivados/mudo é idempotente. Das coleções
+// recuperadas pelo celular vêm só as mudanças novas (needsFullSync).
 func (d *Daemon) refreshAppState() {
 	appStateOnce.Do(func() {
 		go func() {
@@ -39,7 +40,7 @@ func (d *Daemon) refreshAppState() {
 			defer cancel()
 			defer d.recovery.holdEvents(&d.cli.EmitAppStateEventsOnFullSync)()
 			for _, name := range []appstate.WAPatchName{appstate.WAPatchRegularLow, appstate.WAPatchRegularHigh, appstate.WAPatchRegular} {
-				if err := d.cli.FetchAppState(ctx, name, true, false); err != nil {
+				if err := d.cli.FetchAppState(ctx, name, d.needsFullSync(name), false); err != nil {
 					d.log.Warn("app state", "patch", name, "err", err)
 				}
 			}

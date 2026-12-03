@@ -25,7 +25,7 @@ const (
 	recoverySendTime = 30 * time.Second // para o pedido sair
 	recoveryWait     = 30 * time.Second // quanto um envio espera a cópia
 	recoveryMargin   = 5 * time.Second  // sobra do prazo do pedido para reenviar
-	recoveryEvents   = 2 * time.Minute  // quanto os eventos ficam ligados à espera
+	recoveryEvents   = 10 * time.Minute // quanto os eventos ficam ligados: o celular pode demorar
 )
 
 var (
@@ -185,9 +185,25 @@ func (d *Daemon) onAppStateSyncComplete(e *events.AppStateSyncComplete) {
 	}
 	d.log.Info("app state: cópia do celular aplicada (AppStateSyncComplete, Recovery)",
 		"patch", e.Name, "versao", e.Version)
+	if err := d.st.MarkDone(d.recoveredKey(e.Name)); err != nil {
+		d.log.Warn("app state: marcando a recuperação", "patch", e.Name, "err", err)
+	}
 	d.recovery.recovered(e.Name)
 	d.srv.Broadcast(ipc.EvReload, nil) // arquivadas, fixadas e silenciadas mudaram
 	d.scheduleUnreadPush()
+}
+
+// recoveredKey marca no banco que a coleção veio de uma cópia do celular.
+// Vale por pareamento (o JID leva o número do aparelho).
+func (d *Daemon) recoveredKey(name appstate.WAPatchName) string {
+	return "appstate_recuperado:" + d.cli.Store.GetJID().String() + ":" + string(name)
+}
+
+// needsFullSync: a coleção ainda pode ter a carga completa pedida no início.
+// A que foi recuperada não: a carga apagaria o estado bom para tropeçar de
+// novo no snapshot do servidor.
+func (d *Daemon) needsFullSync(name appstate.WAPatchName) bool {
+	return !d.st.Done(d.recoveredKey(name))
 }
 
 // sendAppState manda a mudança. Se o estado local estiver fora de sincronia,
