@@ -65,7 +65,7 @@ func (d *Daemon) setChatList(ctx context.Context, chat string, target types.JID,
 	if label == "" {
 		return errors.New("lista vazia")
 	}
-	if err := d.cli.SendAppState(ctx, appstate.BuildLabelChat(target, label, on)); err != nil {
+	if err := d.sendAppState(ctx, appstate.BuildLabelChat(target, label, on)); err != nil {
 		return err
 	}
 	if err := d.st.SetChatLabel(label, chat, on); err != nil {

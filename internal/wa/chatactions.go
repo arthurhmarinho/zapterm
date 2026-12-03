@@ -77,7 +77,7 @@ func (d *Daemon) chatAction(ctx context.Context, chat, action string) error {
 		return d.markRead(ctx, chat)
 	case "unread":
 		ts, key := d.lastKey(chat, jid, target)
-		if err := d.cli.SendAppState(ctx, appstate.BuildMarkChatAsRead(target, false, ts, key)); err != nil {
+		if err := d.sendAppState(ctx, appstate.BuildMarkChatAsRead(target, false, ts, key)); err != nil {
 			return err
 		}
 		if err := d.st.SetUnread(chat, 1); err != nil {
@@ -126,7 +126,7 @@ func (d *Daemon) chatAction(ctx context.Context, chat, action string) error {
 	default:
 		return fmt.Errorf("ação desconhecida: %q", action)
 	}
-	if err := d.cli.SendAppState(ctx, patch); err != nil {
+	if err := d.sendAppState(ctx, patch); err != nil {
 		return err
 	}
 	d.pushChat(chat)
