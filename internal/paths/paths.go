@@ -114,6 +114,11 @@ func WriteAtomic(path string, data []byte) error {
 	}
 	tmp := f.Name()
 	_, err = f.Write(data)
+	// Sem o Sync, uma queda de energia logo depois do rename pode deixar o
+	// arquivo novo vazio: o rename chega ao disco antes dos dados.
+	if err == nil {
+		err = syncFile(f)
+	}
 	if cerr := f.Close(); err == nil {
 		err = cerr
 	}
@@ -122,6 +127,22 @@ func WriteAtomic(path string, data []byte) error {
 	}
 	if err != nil {
 		os.Remove(tmp)
+		return err
+	}
+	return syncDir(filepath.Dir(path)) // o próprio rename também precisa chegar ao disco
+}
+
+// Os testes trocam para ver o que é gravado no disco.
+var syncFile = func(f *os.File) error { return f.Sync() }
+
+func syncDir(dir string) error {
+	d, err := os.Open(dir)
+	if err != nil {
+		return err
+	}
+	err = syncFile(d)
+	if cerr := d.Close(); err == nil {
+		err = cerr
 	}
 	return err
 }

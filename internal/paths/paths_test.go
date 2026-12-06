@@ -83,3 +83,53 @@ func TestLogGiraNoLimite(t *testing.T) {
 		t.Fatalf("não girou: %d %d", len(atual), len(velho))
 	}
 }
+
+// WriteAtomic manda ao disco o arquivo novo antes do rename e a pasta depois dele:
+// sem isso, uma queda de energia deixa o arquivo vazio ou o nome antigo.
+func TestWriteAtomicFazFsyncDoArquivoEDaPasta(t *testing.T) {
+	dir := t.TempDir()
+	var visto []string
+	antes := syncFile
+	syncFile = func(f *os.File) error {
+		st, err := f.Stat()
+		if err != nil {
+			return err
+		}
+		kind := "arquivo"
+		if st.IsDir() {
+			kind = "pasta"
+		}
+		// O rename ainda não aconteceu quando o arquivo é sincronizado.
+		if kind == "arquivo" {
+			if _, err := os.Stat(filepath.Join(dir, "x.json")); err == nil {
+				t.Error("o arquivo foi sincronizado depois do rename")
+			}
+		}
+		visto = append(visto, kind)
+		return f.Sync()
+	}
+	t.Cleanup(func() { syncFile = antes })
+	if err := WriteAtomic(filepath.Join(dir, "x.json"), []byte("{}")); err != nil {
+		t.Fatal(err)
+	}
+	if len(visto) != 2 || visto[0] != "arquivo" || visto[1] != "pasta" {
+		t.Fatalf("fsync: %v, quer arquivo e depois pasta", visto)
+	}
+	if b, _ := os.ReadFile(filepath.Join(dir, "x.json")); string(b) != "{}" {
+		t.Fatalf("conteúdo: %q", b)
+	}
+	// Se o fsync falha, o arquivo antigo fica e o temporário some.
+	if err := os.WriteFile(filepath.Join(dir, "y.json"), []byte("velho"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	syncFile = func(*os.File) error { return os.ErrInvalid }
+	if err := WriteAtomic(filepath.Join(dir, "y.json"), []byte("novo")); err == nil {
+		t.Fatal("o erro do fsync foi engolido")
+	}
+	if b, _ := os.ReadFile(filepath.Join(dir, "y.json")); string(b) != "velho" {
+		t.Fatalf("y.json virou %q", b)
+	}
+	if left, _ := filepath.Glob(filepath.Join(dir, "*.tmp")); len(left) != 0 {
+		t.Fatalf("temporários: %v", left)
+	}
+}
