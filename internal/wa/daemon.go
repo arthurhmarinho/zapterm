@@ -159,10 +159,14 @@ func Run(ctx context.Context, opt Options) error {
 	// Sem rede ao subir, o whatsmeow segue tentando em segundo plano em vez de
 	// devolver o erro (o daemon não pode morrer por causa disso).
 	d.cli.InitialAutoReconnect = true
+	// O ack da mensagem só sai depois do handler: se o banco falhar, o handler
+	// devolve false, o ack não vai e o WhatsApp entrega a mensagem de novo. Por
+	// isso o handler é síncrono e nada lento (rede, notificação) pode ficar nele.
+	d.cli.SynchronousAck = true
+	d.cli.AddEventHandlerWithSuccessStatus(d.onEventAck)
 	if clientSetup != nil {
 		clientSetup(d.cli)
 	}
-	d.cli.AddEventHandler(d.onEvent)
 	// Depois de onEvent: a chamada já está registrada quando a biblioteca a
 	// entrega. E antes de conectar, como ela exige.
 	d.enableCalls()
@@ -293,6 +297,16 @@ func (d *Daemon) setStatus(state string) {
 
 // ---------- eventos do WhatsApp ----------
 
+// onEventAck é o handler registrado no whatsmeow: false só quando uma mensagem
+// recebida não pôde ser gravada.
+func (d *Daemon) onEventAck(evt any) bool {
+	if e, ok := evt.(*events.Message); ok {
+		return d.onMessage(context.Background(), e, true)
+	}
+	d.onEvent(evt)
+	return true
+}
+
 func (d *Daemon) onEvent(evt any) {
 	ctx := context.Background()
 	switch e := evt.(type) {
@@ -411,14 +425,16 @@ func (d *Daemon) onEvent(evt any) {
 	}
 }
 
-func (d *Daemon) onMessage(ctx context.Context, e *events.Message, live bool) {
+// onMessage devolve false quando a mensagem devia ser gravada e o banco falhou:
+// quem recebe do WhatsApp então não confirma, para ela chegar de novo.
+func (d *Daemon) onMessage(ctx context.Context, e *events.Message, live bool) (saved bool) {
 	isStatus := isStatusJID(e.Info.Chat)
 	unwrapEvent(e)
 	chat := d.normalize(ctx, e.Info.Chat)
 	if d.onEphemeralSetting(ctx, e) || d.onPollVote(ctx, e) || d.onEventResponse(ctx, e) || d.onPinMessage(ctx, e) ||
 		d.onKeepInChat(ctx, e) || d.onChange(ctx, e, live) { // edição, remoção ou reação: muda outra mensagem
 		d.dropPending(chat.String(), e.Info.ID)
-		return
+		return true
 	}
 	kind, text := describe(e.Message)
 	if e.Message.GetCallLogMesssage() != nil && chat.Server != types.GroupServer {
@@ -426,7 +442,7 @@ func (d *Daemon) onMessage(ctx context.Context, e *events.Message, live bool) {
 	}
 	if kind == "" {
 		d.dropPending(chat.String(), e.Info.ID)
-		return
+		return true
 	}
 	sender := d.normalize(ctx, e.Info.Sender)
 	m := ipc.Message{
@@ -445,7 +461,7 @@ func (d *Daemon) onMessage(ctx context.Context, e *events.Message, live bool) {
 		m.Expires = e.Info.Timestamp.Add(statusTTL).UnixMilli() // status some em 24 h
 	}
 	if m.Expires > 0 && m.Expires <= time.Now().UnixMilli() {
-		return // temporária que já venceu (histórico antigo)
+		return true // temporária que já venceu (histórico antigo)
 	}
 	if m.Quote != nil && m.Quote.Sender != "" {
 		if q, err := types.ParseJID(m.Quote.Sender); err == nil {
@@ -466,12 +482,12 @@ func (d *Daemon) onMessage(ctx context.Context, e *events.Message, live bool) {
 		d.dropPending(from.String(), m.ID) // a linha ficou pelo LID, antes de o número ser conhecido
 	}
 	if !isStatus && d.fillPending(ctx, m, raw) {
-		return // era esperada: já contou e notificou
+		return true // era esperada: já contou e notificou
 	}
 	isNew, err := d.st.SaveMessage(m, raw, isGroup, live && !m.FromMe)
 	if err != nil {
 		d.log.Error("gravando mensagem", "err", err)
-		return
+		return false
 	}
 	if !isNew && historyEdit(e) {
 		// Edição vinda do histórico (do seu celular): o whatsmeow a entrega
@@ -495,10 +511,10 @@ func (d *Daemon) onMessage(ctx context.Context, e *events.Message, live bool) {
 		if live && isNew {
 			d.pushStatuses()
 		}
-		return // status: sem notificação nem lista; a tela de status lê do banco
+		return true // status: sem notificação nem lista; a tela de status lê do banco
 	}
 	if !live || !isNew {
-		return
+		return true
 	}
 	// Quem manda numa conversa temporária manda com o prazo dela: serve para
 	// aprender o prazo se o aviso de mudança se perdeu.
@@ -522,6 +538,7 @@ func (d *Daemon) onMessage(ctx context.Context, e *events.Message, live bool) {
 	if !m.FromMe && m.Kind != "revoked" {
 		go d.notify(m, chat, c.Name)
 	}
+	return true
 }
 
 // historyEdit: a mensagem do histórico é uma edição (ParseWebMessage troca o
