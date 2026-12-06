@@ -233,7 +233,19 @@ func Run(ctx context.Context, opt Options) error {
 	go d.purgeLoop(ctx)
 
 	<-ctx.Done()
+	d.drainRequests()
 	return nil
+}
+
+// shutdownWait: quanto o encerramento espera os pedidos em andamento.
+var shutdownWait = 10 * time.Second
+
+// drainRequests recusa pedidos novos e espera os que estão no meio (um envio
+// não pode ser cortado pela desconexão, que vem logo depois, nos defer do Run).
+func (d *Daemon) drainRequests() {
+	if !d.srv.Shutdown(shutdownWait) {
+		d.log.Warn("encerrando com pedidos ainda em andamento", "esperou", shutdownWait)
+	}
 }
 
 func (d *Daemon) pair(ctx context.Context, out io.Writer, phone string) error {

@@ -28,6 +28,11 @@ type Server struct {
 	qmu    sync.Mutex
 	queues map[string][]func() // envios de texto à espera, por conversa
 
+	fmu      sync.Mutex
+	inflight int           // pedidos aceitos e ainda sem resposta
+	closing  bool          // Shutdown pedido: não aceita pedido novo
+	idle     chan struct{} // fechado quando inflight chega a zero durante o Shutdown
+
 	// OnClose é chamado (em goroutine própria) quando uma TUI desconecta.
 	OnClose func(conn uint64)
 }
@@ -77,6 +82,53 @@ func (s *Server) Serve() error {
 }
 
 func (s *Server) Close() error { return s.ln.Close() }
+
+// ErrShuttingDown é a resposta a um pedido que chega depois do Shutdown.
+var ErrShuttingDown = errors.New("o daemon está encerrando; tente de novo em instantes")
+
+// begin conta um pedido em andamento; false se o servidor já está encerrando.
+func (s *Server) begin() bool {
+	s.fmu.Lock()
+	defer s.fmu.Unlock()
+	if s.closing {
+		return false
+	}
+	s.inflight++
+	return true
+}
+
+func (s *Server) end() {
+	s.fmu.Lock()
+	defer s.fmu.Unlock()
+	s.inflight--
+	if s.inflight == 0 && s.idle != nil {
+		close(s.idle)
+		s.idle = nil
+	}
+}
+
+// Shutdown recusa os pedidos novos e espera, por até wait, os que já estavam em
+// andamento (um envio no meio não pode ser cortado pela desconexão). Devolve
+// false se algum ainda não tinha acabado.
+func (s *Server) Shutdown(wait time.Duration) bool {
+	s.fmu.Lock()
+	s.closing = true
+	if s.inflight == 0 {
+		s.fmu.Unlock()
+		return true
+	}
+	if s.idle == nil {
+		s.idle = make(chan struct{})
+	}
+	idle := s.idle
+	s.fmu.Unlock()
+	select {
+	case <-idle:
+		return true
+	case <-time.After(wait):
+		return false
+	}
+}
 
 // Clients diz quantas TUIs estão conectadas.
 func (s *Server) Clients() int {
@@ -145,11 +197,16 @@ func (s *Server) reader(cc *conn) {
 			s.reply(cc, Frame{Error: "json inválido: " + err.Error()})
 			continue
 		}
+		if !s.begin() {
+			s.reply(cc, Frame{ID: req.ID, Error: ErrShuttingDown.Error()})
+			continue
+		}
 		// Cada pedido roda em goroutine própria: um send lento não pode
 		// segurar a listagem de chats. Menos os textos da mesma conversa, que
 		// vão um de cada vez, na ordem em que chegaram (a fila começa aqui, no
 		// leitor: dentro da goroutine a ordem já seria outra).
 		run := func() {
+			defer s.end()
 			f := Frame{ID: req.ID}
 			data, err := s.handle(cc.id, req)
 			if err != nil {

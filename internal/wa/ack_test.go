@@ -10,7 +10,11 @@ import (
 	"time"
 
 	"go.mau.fi/whatsmeow"
+	"go.mau.fi/whatsmeow/proto/waE2E"
+	"go.mau.fi/whatsmeow/types"
 	"go.mau.fi/whatsmeow/types/events"
+
+	"github.com/arthurhmarinho/zapterm/internal/ipc"
 )
 
 // O handler só confirma a mensagem depois de ela estar no banco: se o INSERT
@@ -63,5 +67,49 @@ func TestRunLigaAckSincrono(t *testing.T) {
 	<-fim
 	if !ack || !reconecta {
 		t.Fatalf("SynchronousAck=%v InitialAutoReconnect=%v", ack, reconecta)
+	}
+}
+
+// Encerrar o daemon no meio de um envio: o pedido termina antes de a conexão
+// cair, e o que chega depois é recusado.
+func TestEncerrarEsperaOEnvioEmAndamento(t *testing.T) {
+	d, cli := daemonComGrupo(t)
+	d.onMessage(context.Background(), evento("dela", de(grupoJID, ana), time.Now(), textoE2E("olá")), false)
+	comecou := make(chan struct{})
+	solta := make(chan struct{})
+	d.sendFn = func(context.Context, types.JID, *waE2E.Message) (whatsmeow.SendResponse, error) {
+		close(comecou)
+		<-solta
+		return whatsmeow.SendResponse{ID: "saiu", Timestamp: time.Now()}, nil
+	}
+	envio := make(chan error, 1)
+	go func() {
+		envio <- cli.Call(ipc.Request{Op: ipc.OpSend, Chat: grupoJID.String(), Text: "oi"}, nil)
+	}()
+	select {
+	case <-comecou:
+	case err := <-envio:
+		t.Fatalf("o envio acabou antes de começar: %v", err)
+	case <-time.After(3 * time.Second):
+		t.Fatal("o envio não chegou ao sendFn")
+	}
+	acabou := make(chan struct{})
+	go func() { d.drainRequests(); close(acabou) }()
+	select {
+	case <-acabou:
+		t.Fatal("o encerramento não esperou o envio")
+	case <-time.After(150 * time.Millisecond):
+	}
+	close(solta)
+	if err := <-envio; err != nil {
+		t.Fatalf("envio cortado: %v", err)
+	}
+	select {
+	case <-acabou:
+	case <-time.After(2 * time.Second):
+		t.Fatal("o encerramento não terminou")
+	}
+	if m, _, err := d.st.Message(grupoJID.String(), "saiu"); err != nil || m.Text != "oi" {
+		t.Fatalf("o envio não ficou gravado: %+v %v", m, err)
 	}
 }
