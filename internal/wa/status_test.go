@@ -64,17 +64,22 @@ func TestNadaPublicaNoStatusPorEngano(t *testing.T) {
 		if op == ipc.OpShutdown {
 			continue
 		}
-		for _, chat := range []string{"status@broadcast", "status:3@broadcast", " status@broadcast "} {
-			d, saiu := daemonQueAnota(t)
-			d.onMessage(context.Background(), statusDe("s1", "oi", time.Now()), true)
-			_, err := d.handle(1, ipc.Request{Op: op, Chat: chat, Msg: "s1", Text: "x", Options: []string{"x"},
-				Path: "/nao/existe", Paths: []string{"/a", "/b"}, SrcChat: anaJID})
-			if !liberadas[op] && !errors.Is(err, errStatusSend) {
-				t.Errorf("%s em %q: %v", op, chat, err)
-			}
-			if len(*saiu) != 0 {
-				t.Errorf("%s em %q publicou: %+v", op, chat, *saiu)
-			}
+		for i, chat := range []string{"status@broadcast", "status:3@broadcast", " status@broadcast "} {
+			// Subteste: cada daemon fecha antes do próximo. O nome entra no caminho do
+			// banco e do socket: sem "#" (fragmento da URI do SQLite) e curto (limite do
+			// caminho do socket).
+			t.Run(fmt.Sprintf("%s_%d", op, i), func(t *testing.T) {
+				d, saiu := daemonQueAnota(t)
+				d.onMessage(context.Background(), statusDe("s1", "oi", time.Now()), true)
+				_, err := d.handle(1, ipc.Request{Op: op, Chat: chat, Msg: "s1", Text: "x", Options: []string{"x"},
+					Path: "/nao/existe", Paths: []string{"/a", "/b"}, SrcChat: anaJID})
+				if !liberadas[op] && !errors.Is(err, errStatusSend) {
+					t.Errorf("%s em %q: %v", op, chat, err)
+				}
+				if len(*saiu) != 0 {
+					t.Errorf("%s em %q publicou: %+v", op, chat, *saiu)
+				}
+			})
 		}
 	}
 }

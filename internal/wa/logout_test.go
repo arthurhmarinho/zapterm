@@ -25,10 +25,11 @@ func daemonPareado(t *testing.T) (*Daemon, *sqlstore.Container) {
 	dir := t.TempDir()
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	container, err := sqlstore.New(context.Background(), "sqlite",
-		"file:"+filepath.Join(dir, "s.db")+"?_pragma=foreign_keys(1)", waLogger{log})
+		"file:"+filepath.Join(dir, "s.db")+"?_pragma=foreign_keys(1)&_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)", waLogger{log})
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { container.Close() })
 	dev := container.NewDevice()
 	jid := types.NewADJID("5511900000000", 0, 7)
 	dev.ID = &jid
