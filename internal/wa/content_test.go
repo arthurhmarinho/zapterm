@@ -140,3 +140,30 @@ func TestConviteDeGrupoViraCartao(t *testing.T) {
 		t.Fatalf("%+v", c)
 	}
 }
+
+// Os envelopes que o whatsmeow passou a desembrulhar sozinho (GroupMentioned,
+// AudioSticker, Spoiler: IsGroupMentioned, IsAudioSticker, IsSpoiler) também
+// chegam ao zapterm sem desembrulhar, por histórico ou dentro de outro envelope:
+// o conteúdo aparece em qualquer dos dois casos, e o envelope vazio vira marcador.
+func TestEnvelopesQueOWhatsmeowDesembrulha(t *testing.T) {
+	dentro := &waE2E.Message{Conversation: proto.String("oi, tudo bem?")}
+	envelopes := map[string]*waE2E.Message{
+		"mencionado no grupo": {GroupMentionedMessage: &waE2E.FutureProofMessage{Message: dentro}},
+		"figurinha com áudio": {AudioStickerMessage: &waE2E.FutureProofMessage{Message: dentro}},
+		"spoiler":             {SpoilerMessage: &waE2E.FutureProofMessage{Message: dentro}},
+	}
+	for nome, m := range envelopes {
+		for forma, msg := range map[string]*waE2E.Message{
+			"solto":            m,
+			"dentro de outro":  {EphemeralMessage: &waE2E.FutureProofMessage{Message: m}},
+			"já desembrulhado": dentro,
+		} {
+			if kind, text := describe(msg); kind != "text" || text != "oi, tudo bem?" {
+				t.Errorf("%s (%s): %q %q", nome, forma, kind, text)
+			}
+		}
+	}
+	if kind, text := describe(&waE2E.Message{AudioStickerMessage: &waE2E.FutureProofMessage{}}); kind != "other" || !strings.Contains(text, "figurinha com áudio") {
+		t.Errorf("envelope vazio: %q %q", kind, text)
+	}
+}
