@@ -2,6 +2,7 @@ package wa
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"slices"
@@ -14,6 +15,8 @@ import (
 	"go.mau.fi/whatsmeow/proto/waE2E"
 	"go.mau.fi/whatsmeow/types"
 	"go.mau.fi/whatsmeow/types/events"
+	"go.mau.fi/whatsmeow/util/gcmutil"
+	"go.mau.fi/whatsmeow/util/hkdfutil"
 	"google.golang.org/protobuf/proto"
 
 	"github.com/arthurhmarinho/zapterm/internal/ipc"
@@ -277,5 +280,76 @@ func TestTodoTipoCifradoTemDestino(t *testing.T) {
 		if !strings.Contains(msgFields[k], "applySecret") {
 			t.Error(errors.New(fmt.Sprint(k, ": ", msgFields[k])))
 		}
+	}
+}
+
+// cifraComSegredo cifra plain como o WhatsApp faz numa edição com segredo: a chave
+// sai do segredo da mensagem original, do ID e dos dois remetentes, e do nome do
+// tipo ("Poll Edit", "Poll Add Option"...). Espelha o gerador do whatsmeow
+// (msgsecret.go), para o teste usar a decifragem de verdade.
+func cifraComSegredo(t *testing.T, segredo []byte, tipo whatsmeow.MsgSecretType, idOrig string, autor, quem types.JID, plain *waE2E.Message) (payload, iv []byte) {
+	t.Helper()
+	b, err := proto.Marshal(plain)
+	if err != nil {
+		t.Fatal(err)
+	}
+	info := []byte(idOrig + autor.ToNonAD().String() + quem.ToNonAD().String() + string(tipo))
+	iv = make([]byte, 12)
+	if _, err := rand.Read(iv); err != nil {
+		t.Fatal(err)
+	}
+	payload, err = gcmutil.Encrypt(hkdfutil.SHA256(segredo, nil, info, 32), iv, b, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return payload, iv
+}
+
+// De ponta a ponta, sem o decifrador falso: a opção nova chega cifrada com a
+// chave "Poll Add Option" e entra na enquete. Antes do whatsmeow trocar a chave
+// (db67220) a biblioteca decifrava POLL_ADD_OPTION com a de "Poll Edit", e o
+// zapterm nunca conseguia ler a opção.
+func TestOpcaoDeEnqueteDecifradaDePontaAPonta(t *testing.T) {
+	ctx := context.Background()
+	segredo := []byte("segredo-da-enquete-com-32-bytes!")
+	casos := []struct {
+		nome string
+		tipo whatsmeow.MsgSecretType
+		muda bool
+	}{
+		{"chave Poll Add Option", whatsmeow.EncSecretPollAddOption, true},
+		{"chave Poll Edit não vale para opção", whatsmeow.EncSecretPollEdit, false},
+	}
+	for _, c := range casos {
+		t.Run(c.nome, func(t *testing.T) {
+			d, _ := daemonComGrupo(t)
+			limparGrupo(t, d)
+			comCache(t, d, caio)
+			orig := enquete("Onde?", true, time.Time{}, "a", "b")
+			orig.MessageContextInfo.MessageSecret = segredo
+			d.onMessage(ctx, evento("alvo", de(grupoJID, ana), time.Now().Add(-time.Minute), orig), true)
+			// O whatsmeow guarda o segredo ao receber a original.
+			if err := d.cli.Store.MsgSecrets.PutMessageSecret(ctx, grupoJID, ana, "alvo", segredo); err != nil {
+				t.Fatal(err)
+			}
+			_, antes := mensagem(t, d, grupoJID, "alvo")
+
+			payload, iv := cifraComSegredo(t, segredo, c.tipo, "alvo", ana, bia, novaOpcao("c", ""))
+			enc := &waE2E.Message{SecretEncryptedMessage: &waE2E.SecretEncryptedMessage{
+				SecretEncType: tOpcao.Enum(),
+				TargetMessageKey: &waCommon.MessageKey{RemoteJID: proto.String(grupoJID.String()), FromMe: proto.Bool(false),
+					ID: proto.String("alvo"), Participant: proto.String(ana.String())},
+				EncPayload: payload, EncIV: iv}}
+			d.onMessage(ctx, evento("x", de(grupoJID, bia), time.Now(), enc), true)
+
+			_, depois := mensagem(t, d, grupoJID, "alvo")
+			if got := nomes(pollOf(depois)); c.muda {
+				if !slices.Equal(got, []string{"a", "b", "c"}) {
+					t.Fatalf("opções: %v", got)
+				}
+			} else if !proto.Equal(antes, depois) {
+				t.Fatalf("a chave errada mudou a enquete: %v", got)
+			}
+		})
 	}
 }

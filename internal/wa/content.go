@@ -50,12 +50,13 @@ var msgFields = map[string]string{
 	"stickerPackMessage": fieldMark, "pollResultSnapshotMessage": fieldMark, "pollResultSnapshotMessageV3": fieldMark,
 	"eventInviteMessage": fieldMark, "musicMessage": fieldMark, "placeholderMessage": fieldMark,
 	"requestPhoneNumberMessage": fieldMark, "requestLocationMessage": fieldMark, "encCommentMessage": fieldMark,
-	"conditionalRevealMessage": fieldMark, "audioStickerMessage": fieldMark, "instantImageMessage": fieldMark,
+	"conditionalRevealMessage": fieldMark, "instantImageMessage": fieldMark,
 	"instantVideoMessage": fieldMark, "newsletterScheduledMessage": fieldMark,
 
 	"deviceSentMessage": fieldUnwrap, "ephemeralMessage": fieldUnwrap, "viewOnceMessage": fieldUnwrap,
 	"viewOnceMessageV2": fieldUnwrap, "viewOnceMessageV2Extension": fieldUnwrap, "documentWithCaptionMessage": fieldUnwrap,
 	"editedMessage": fieldUnwrap, "botInvokeMessage": fieldUnwrap, "lottieStickerMessage": fieldUnwrap,
+	"audioStickerMessage":   fieldUnwrap,
 	"groupMentionedMessage": fieldUnwrap, "groupStatusMessage": fieldUnwrap, "groupStatusMessageV2": fieldUnwrap,
 	"associatedChildMessage": fieldUnwrap, "questionMessage": fieldUnwrap, "questionReplyMessage": fieldUnwrap,
 	"spoilerMessage": fieldUnwrap, "botForwardedMessage": fieldUnwrap, "botTaskMessage": fieldUnwrap,
@@ -141,6 +142,7 @@ func innerMessage(m *waE2E.Message) (inner *waE2E.Message, child bool) {
 	for _, w := range []*waE2E.FutureProofMessage{
 		m.GetEphemeralMessage(), m.GetViewOnceMessage(), m.GetViewOnceMessageV2(), m.GetViewOnceMessageV2Extension(),
 		m.GetDocumentWithCaptionMessage(), m.GetEditedMessage(), m.GetBotInvokeMessage(), m.GetLottieStickerMessage(),
+		m.GetAudioStickerMessage(),
 		m.GetGroupMentionedMessage(), m.GetGroupStatusMessage(), m.GetGroupStatusMessageV2(), m.GetQuestionMessage(),
 		m.GetQuestionReplyMessage(), m.GetSpoilerMessage(), m.GetBotForwardedMessage(), m.GetBotTaskMessage(),
 		m.GetStatusAddYours(), m.GetLimitSharingMessage(), m.GetNewsletterAdminProfileMessage(),
@@ -326,6 +328,8 @@ func describeMore(m *waE2E.Message) (kind, text string) {
 	case m.GetConditionalRevealMessage() != nil:
 		return mark("mensagem com revelação programada · veja no celular")
 	case m.GetAudioStickerMessage() != nil:
+		// Com conteúdo dentro, unwrapContent já o mostrou (o whatsmeow também o
+		// desembrulha: IsAudioSticker); aqui só o envelope vazio.
 		return mark("figurinha com áudio · veja no celular")
 	case m.GetInstantImageMessage() != nil:
 		return mark("foto instantânea · veja no celular")
