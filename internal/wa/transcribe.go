@@ -11,6 +11,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/arthurhmarinho/zapterm/internal/config"
 	"github.com/arthurhmarinho/zapterm/internal/ipc"
@@ -114,7 +115,8 @@ func (d *Daemon) transcribe(ctx context.Context, chat, id string) (string, error
 	var stdout, stderr bytes.Buffer
 	run := exec.CommandContext(ctx, cmd, "-m", model, "-f", wav, "-l", lang, "-nt", "-np")
 	run.Stdout, run.Stderr = &stdout, &stderr
-	if err := run.Run(); err != nil {
+	run.WaitDelay = 2 * time.Second // um neto que segure o pipe não prende o cancelamento
+	if err := runOwned(run, run.Run); err != nil {
 		return "", fmt.Errorf("whisper: %v %s", err, lastLine(stderr.String()))
 	}
 	text := cleanTranscript(stdout.String())
@@ -137,7 +139,7 @@ func toWAV(ctx context.Context, src, dst string) error {
 	conv := exec.CommandContext(ctx, "gst-launch-1.0", "-q", "filesrc", "location="+src, "!", "decodebin",
 		"!", "audioconvert", "!", "audioresample", "!", "audio/x-raw,rate=16000,channels=1,format=S16LE",
 		"!", "wavenc", "!", "filesink", "location="+dst)
-	if out, err := conv.CombinedOutput(); err != nil {
+	if out, err := combinedOwned(conv); err != nil {
 		return fmt.Errorf("convertendo o áudio (gst-launch-1.0): %v %s", err, bytes.TrimSpace(out))
 	}
 	return nil

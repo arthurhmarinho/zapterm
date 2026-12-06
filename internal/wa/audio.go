@@ -76,7 +76,7 @@ func waveform(ctx context.Context, path string) ([]byte, error) {
 		"filesrc", "location="+path, "!", "oggdemux", "!", "opusdec", "!",
 		"audioconvert", "!", "audioresample", "!",
 		"audio/x-raw,format=S16LE,channels=1,rate=8000", "!", "fdsink", "fd=1")
-	raw, err := cmd.Output()
+	raw, err := outputOwned(cmd)
 	if err != nil {
 		return nil, err
 	}

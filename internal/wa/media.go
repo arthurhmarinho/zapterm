@@ -235,7 +235,7 @@ func gifFrames(path, base string, md *ipc.Media) error {
 		"filesrc", "location="+path, "!", "decodebin", "!", "videoconvert", "!", "videorate", "!",
 		"video/x-raw,framerate=10/1", "!", "videoscale", "!", "video/x-raw,width=320,pixel-aspect-ratio=1/1", "!",
 		"pngenc", "!", "multifilesink", "location="+filepath.Join(dir, "%03d.png"))
-	if out, err := cmd.CombinedOutput(); err != nil {
+	if out, err := combinedOwned(cmd); err != nil {
 		return fmt.Errorf("gst: %v %s", err, bytes.TrimSpace(out))
 	}
 	files, _ := filepath.Glob(filepath.Join(dir, "*.png"))

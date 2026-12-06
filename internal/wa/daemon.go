@@ -50,6 +50,7 @@ type Daemon struct {
 	status   ipc.Status
 	pairNote string             // aviso fixo da tela de login (ex.: desconectado pelo celular)
 	stop     context.CancelFunc // encerra o Run (desconectar)
+	runCtx   context.Context    // vale enquanto o Run durar; nil nos testes
 
 	groupNameFetch sync.Map // jid -> struct{}: evita buscar o mesmo grupo duas vezes
 	notif          *notifier
@@ -155,6 +156,7 @@ func Run(ctx context.Context, opt Options) error {
 	}
 	d.cfg = cfg
 	d.stop = stop
+	d.runCtx = ctx
 	d.cli = whatsmeow.NewClient(device, waLogger{log.With("mod", "whatsmeow")})
 	// Sem rede ao subir, o whatsmeow segue tentando em segundo plano em vez de
 	// devolver o erro (o daemon não pode morrer por causa disso).
@@ -240,6 +242,14 @@ func Run(ctx context.Context, opt Options) error {
 	<-ctx.Done()
 	d.drainRequests()
 	return nil
+}
+
+// baseCtx é o contexto de onde saem os pedidos longos: acaba com o Run.
+func (d *Daemon) baseCtx() context.Context {
+	if d.runCtx != nil {
+		return d.runCtx
+	}
+	return context.Background()
 }
 
 // shutdownWait: quanto o encerramento espera os pedidos em andamento.
@@ -1148,7 +1158,8 @@ func (d *Daemon) handle(conn uint64, req ipc.Request) (res any, err error) {
 			return d.sendImage(ctx, req.Chat, req.Path, req.Text, req.ReplyTo, parseSendOpts(req.Options))
 		})
 	case ipc.OpTranscribe:
-		tctx, tcancel := context.WithTimeout(context.Background(), 10*time.Minute)
+		// Do contexto do Run: ao encerrar o daemon, o whisper para junto.
+		tctx, tcancel := context.WithTimeout(d.baseCtx(), 10*time.Minute)
 		defer tcancel()
 		return d.transcribe(tctx, req.Chat, req.Msg)
 	case ipc.OpMedia:
