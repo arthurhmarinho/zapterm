@@ -195,7 +195,7 @@ func daemon(interactive bool, phone string) error {
 	if err != nil {
 		return err
 	}
-	f, err := os.OpenFile(logPath, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+	f, err := paths.OpenRotatingLog(logPath, paths.LogMax) // passou de 5 MB: vira daemon.log.1
 	if err != nil {
 		return err
 	}

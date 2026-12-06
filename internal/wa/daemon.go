@@ -205,6 +205,11 @@ func Run(ctx context.Context, opt Options) error {
 	} else if n > 0 {
 		log.Info("cache de mídia limpo", "arquivos", n)
 	}
+	if n, err := pruneTemp(time.Now()); err != nil {
+		log.Warn("limpando temporários antigos", "err", err)
+	} else if n > 0 {
+		log.Info("temporários antigos apagados", "arquivos", n)
+	}
 	if n, err := pruneAvatars(time.Now()); err != nil {
 		log.Warn("limpando fotos de perfil", "err", err)
 	} else if n > 0 {
