@@ -49,7 +49,7 @@ func (d *Daemon) connectLater(wait time.Duration) {
 	if d.connTimer != nil {
 		d.connTimer.Stop()
 	}
-	d.connTimer = time.AfterFunc(wait, func() {
+	d.connTimer = d.afterFunc(wait, "reconectar", func() {
 		if d.cli.IsConnected() {
 			return
 		}

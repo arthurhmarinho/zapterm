@@ -120,7 +120,7 @@ func (d *Daemon) exitSoon() {
 	if d.stop == nil {
 		return
 	}
-	time.AfterFunc(exitDelay, d.stop)
+	d.afterFunc(exitDelay, "encerrar", d.stop)
 }
 
 // onLoggedOut: o celular tirou este aparelho. O whatsmeow apaga a sessão

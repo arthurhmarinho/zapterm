@@ -363,7 +363,7 @@ func (d *Daemon) waitForAdmins(e *events.Message, chat, target string) {
 	first := len(d.adminWait[chat]) == 0
 	d.adminWait[chat] = append(d.adminWait[chat], waitingRemoval{e, chat, target})
 	if first {
-		go d.resolveAdmins(chat)
+		d.goSafe("admins do grupo", func() { d.resolveAdmins(chat) })
 	}
 }
 

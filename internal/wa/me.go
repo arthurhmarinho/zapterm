@@ -49,13 +49,13 @@ func (d *Daemon) meScreen(ctx context.Context) (*ipc.Me, error) {
 	var wg sync.WaitGroup
 	var privErr error
 	wg.Add(3)
-	go func() {
+	d.goSafe("perfil: privacidade", func() {
 		defer wg.Done()
 		if info, err := d.cli.GetUserInfo(ctx, []types.JID{own}); err == nil {
 			me.About = info[own].Status
 		}
-	}()
-	go func() {
+	})
+	d.goSafe("perfil: recado", func() {
 		defer wg.Done()
 		photo, err := d.fullPhoto(ctx, own)
 		switch {
@@ -66,14 +66,14 @@ func (d *Daemon) meScreen(ctx context.Context) (*ipc.Me, error) {
 		default:
 			d.log.Warn("sua foto de perfil", "err", err)
 		}
-	}()
-	go func() {
+	})
+	d.goSafe("perfil: foto", func() {
 		defer wg.Done()
 		var p *types.PrivacySettings
 		if p, privErr = d.cli.TryFetchPrivacySettings(ctx, true); privErr == nil {
 			me.Privacy = privacyMap(*p)
 		}
-	}()
+	})
 	wg.Wait()
 	if privErr != nil {
 		return nil, fmt.Errorf("privacidade: %w", privErr)

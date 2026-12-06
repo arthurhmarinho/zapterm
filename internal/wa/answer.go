@@ -299,7 +299,7 @@ func (d *Daemon) answerCall(conn uint64, chat, msgID string) error {
 	}
 	d.closeCallNotif(lc)
 	d.applyUpdate(lc.chat, lc.msgID, "other", callText(lc.video, callHere, 0), false, true)
-	go d.watchSilence(id, lc, s, spk, callSilenceCheck, callSilenceLimit)
+	d.goSafe("silêncio da chamada", func() { d.watchSilence(id, lc, s, spk, callSilenceCheck, callSilenceLimit) })
 	return nil
 }
 
@@ -318,7 +318,7 @@ func (d *Daemon) giveUp(id string, lc *liveCall, retry bool) {
 		lc.engine = nil
 	}
 	if left := min(callRingLimit, time.Until(lc.offered.Add(callRingLimit))); left > 0 {
-		lc.expiry = time.AfterFunc(left, func() { d.expireCall(id, lc) })
+		lc.expiry = d.afterFunc(left, "chamada expirou", func() { d.expireCall(id, lc) })
 		d.broadcastCall(id, lc, ipc.CallRinging, lc.offered)
 		return
 	}
@@ -411,7 +411,7 @@ func (d *Daemon) muteCall(on bool) error {
 // callNote mostra nas TUIs um problema no áudio da ligação. Roda numa
 // goroutine à parte: o aviso pode vir de dentro do próprio áudio.
 func (d *Daemon) callNote(s *callSession, note string) {
-	go func() {
+	d.goSafe("aviso da ligação", func() {
 		callsMu.Lock()
 		defer callsMu.Unlock()
 		id := inCall()
@@ -421,7 +421,7 @@ func (d *Daemon) callNote(s *callSession, note string) {
 			state, since := lc.hereState()
 			d.broadcastCall(id, lc, state, since)
 		}
-	}()
+	})
 }
 
 // watchSilence desliga a ligação que parou de receber áudio.

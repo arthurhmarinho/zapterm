@@ -587,7 +587,7 @@ func (d *Daemon) recentStickers(ctx context.Context) ([]ipc.Sticker, error) {
 	var wg sync.WaitGroup
 	for i, c := range cands {
 		wg.Add(1)
-		go func() {
+		d.goSafe("mídia: candidatos", func() {
 			defer wg.Done()
 			sem <- struct{}{}
 			defer func() { <-sem }()
@@ -597,7 +597,7 @@ func (d *Daemon) recentStickers(ctx context.Context) ([]ipc.Sticker, error) {
 			}
 			out[i] = &ipc.Sticker{Chat: c.chat, ID: c.id, Preview: md.Preview, Width: md.Width, Height: md.Height,
 				Frames: md.Frames, Delays: md.Delays}
-		}()
+		})
 	}
 	wg.Wait()
 	list := []ipc.Sticker{}

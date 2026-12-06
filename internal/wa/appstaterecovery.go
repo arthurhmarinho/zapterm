@@ -148,7 +148,7 @@ func (d *Daemon) requestAppStateRecovery(name appstate.WAPatchName) {
 	// Com os eventos ligados, o que a cópia traz (fixadas, listas, favoritas,
 	// trancadas) chega ao banco e às TUIs.
 	release := d.recovery.holdEvents(&d.cli.EmitAppStateEventsOnFullSync)
-	go func() {
+	d.goSafe("app state: cópia do celular", func() {
 		defer release()
 		ctx, cancel := context.WithTimeout(context.Background(), recoverySendTime)
 		defer cancel()
@@ -162,7 +162,7 @@ func (d *Daemon) requestAppStateRecovery(name appstate.WAPatchName) {
 		if !awaitRecovery(context.Background(), arrived, recoveryEvents) {
 			d.log.Warn("app state: o celular ainda não mandou a cópia", "patch", name)
 		}
-	}()
+	})
 }
 
 func (d *Daemon) sendRecoveryRequest(ctx context.Context, name appstate.WAPatchName) error {

@@ -78,7 +78,7 @@ func (d *Daemon) pushStatuses() {
 	if d.statusTimer != nil {
 		return
 	}
-	d.statusTimer = time.AfterFunc(statusPushDelay, func() {
+	d.statusTimer = d.afterFunc(statusPushDelay, "status", func() {
 		d.statusMu.Lock()
 		d.statusTimer = nil
 		d.statusMu.Unlock()
