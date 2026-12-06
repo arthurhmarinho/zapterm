@@ -88,7 +88,17 @@ type Daemon struct {
 
 	statusMu    sync.Mutex
 	statusTimer *time.Timer // EvStatuses esperando juntar a rajada
+
+	connectFn func() error // nil = d.cli.Connect (reconnect.go)
+	connMu    sync.Mutex
+	connTimer *time.Timer // próxima tentativa de conectar
+	connTries int         // falhas seguidas (o espaço entre tentativas cresce)
+	connDone  bool        // o Run acabou: não agenda mais
 }
+
+// clientSetup é o gancho dos testes para trocar a rede do cliente logo depois de
+// criado (por exemplo, apontar o websocket para uma porta fechada).
+var clientSetup func(*whatsmeow.Client)
 
 // Run sobe o daemon e só volta quando ctx for cancelado ou algo fatal ocorrer.
 func Run(ctx context.Context, opt Options) error {
@@ -146,6 +156,12 @@ func Run(ctx context.Context, opt Options) error {
 	d.cfg = cfg
 	d.stop = stop
 	d.cli = whatsmeow.NewClient(device, waLogger{log.With("mod", "whatsmeow")})
+	// Sem rede ao subir, o whatsmeow segue tentando em segundo plano em vez de
+	// devolver o erro (o daemon não pode morrer por causa disso).
+	d.cli.InitialAutoReconnect = true
+	if clientSetup != nil {
+		clientSetup(d.cli)
+	}
 	d.cli.AddEventHandler(d.onEvent)
 	// Depois de onEvent: a chamada já está registrada quando a biblioteca a
 	// entrega. E antes de conectar, como ela exige.
@@ -202,10 +218,9 @@ func Run(ctx context.Context, opt Options) error {
 			return err
 		}
 	default:
-		if err := d.cli.Connect(); err != nil {
-			return fmt.Errorf("conectando: %w", err)
-		}
+		d.connect()
 	}
+	defer d.stopConnecting()
 	defer d.cli.Disconnect()
 	defer d.hangupAll() // antes de desconectar, para o aviso de fim sair
 	if d.paired() {
