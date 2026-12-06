@@ -328,8 +328,20 @@ func (d *Daemon) onEvent(evt any) {
 			d.setStatus("offline")
 		}
 	case *events.StreamReplaced:
-		d.setStatus("offline")
 		d.log.Warn("outra instância conectou com a mesma sessão")
+		d.setNote(replacedNote)
+	case *events.ConnectFailure:
+		d.log.Error("o WhatsApp recusou a conexão", "motivo", int(e.Reason), "msg", e.Message)
+		d.setNote(connectFailureNote(e))
+	case *events.KeepAliveTimeout:
+		// O whatsmeow reconecta sozinho; até lá a conexão está duvidosa.
+		if d.paired() {
+			d.setStatus("connecting")
+		}
+	case *events.KeepAliveRestored:
+		if d.paired() {
+			d.setStatus("online")
+		}
 	case *events.LoggedOut:
 		go d.onLoggedOut(e) // espera o whatsmeow apagar a sessão e encerra o daemon
 	case *events.Message:
@@ -361,6 +373,9 @@ func (d *Daemon) onEvent(evt any) {
 	case *events.TemporaryBan:
 		d.log.Error("número bloqueado por um tempo", "code", e.Code, "expira", e.Expire)
 		d.setNote(banNote(e))
+		// O whatsmeow não reconecta depois do bloqueio: volta quando ele acabar
+		// (mais um pouco, para os aparelhos não voltarem todos no mesmo segundo).
+		d.connectLater(e.Expire + banJitter())
 	case *events.ClientOutdated:
 		d.log.Error("o WhatsApp recusou esta versão")
 		d.setNote(outdatedNote)

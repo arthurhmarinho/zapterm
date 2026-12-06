@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"math/rand/v2"
 	"strings"
 	"time"
 
@@ -295,6 +296,19 @@ func banNote(e *events.TemporaryBan) string {
 		note += fmt.Sprintf(" Volta em %d h %02d min.", h/60, h%60)
 	}
 	return note
+}
+
+// banJitter é a folga somada ao fim do bloqueio antes de reconectar.
+var banJitter = func() time.Duration { return 5*time.Second + time.Duration(rand.Int64N(int64(25*time.Second))) }
+
+const replacedNote = "Outra cópia do zapterm (ou o WhatsApp Web) assumiu esta sessão. Feche a outra e reinicie o daemon (zapterm daemon)."
+
+func connectFailureNote(e *events.ConnectFailure) string {
+	note := fmt.Sprintf("O WhatsApp recusou a conexão (código %d", int(e.Reason))
+	if e.Message != "" {
+		note += ": " + e.Message
+	}
+	return note + ")."
 }
 
 const outdatedNote = "Esta versão do zapterm ficou velha para o WhatsApp: atualize o zapterm."
