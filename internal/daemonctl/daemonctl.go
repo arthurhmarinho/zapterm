@@ -50,6 +50,11 @@ func Decide(h ipc.Hello, err error, mine string, uiDeleted bool) Action {
 		}
 		return Kill
 	}
+	// Duas versões instaladas (uma em /usr/bin, outra em ~/go/bin): a mais velha
+	// não derruba o daemon da mais nova, senão cada uma o reinicia em laço.
+	if buildinfo.Newer(h.Version, mine) {
+		return WarnStale
+	}
 	if h.Proto == ipc.ProtoVersion && h.Version == mine {
 		return Keep
 	}
