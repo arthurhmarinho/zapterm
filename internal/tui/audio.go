@@ -203,8 +203,8 @@ func (m *model) startPlay(path, id string, total int) tea.Cmd {
 		u := url.URL{Scheme: "file", Path: path}
 		cmd = exec.Command("gst-launch-1.0", "-q", "playbin", "uri="+u.String())
 	}
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	if err := cmd.Start(); err != nil {
+	wait, err := startOwned(cmd)
+	if err != nil {
 		m.setFlash("não deu para tocar: " + err.Error())
 		return nil
 	}
@@ -218,7 +218,7 @@ func (m *model) startPlay(path, id string, total int) tea.Cmd {
 	m.flash = ""
 	m.rerenderKeepingPlace()
 	return tea.Batch(
-		func() tea.Msg { cmd.Wait(); return playDoneMsg{id} },
+		func() tea.Msg { wait(); return playDoneMsg{id} },
 		playTick(),
 	)
 }
@@ -376,12 +376,12 @@ func (r *recording) resume() error {
 		fmt.Sprintf("audio/x-raw,format=S16LE,rate=%d,channels=1", recRate), "!",
 		"filesink", "location="+path)
 	cmd := exec.Command("gst-launch-1.0", args...)
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	if err := cmd.Start(); err != nil {
+	wait, err := startOwned(cmd)
+	if err != nil {
 		return err
 	}
 	seg := &recSeg{cmd: cmd, path: path, started: time.Now(), done: make(chan error, 1)}
-	go func() { seg.done <- cmd.Wait() }()
+	go func() { seg.done <- wait() }()
 	r.cur = seg
 	return nil
 }

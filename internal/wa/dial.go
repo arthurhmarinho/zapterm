@@ -137,7 +137,7 @@ func (d *Daemon) startCall(conn uint64, chat string) error {
 	if engine.State() == meowcaller.CallPhaseEnded {
 		d.engineEnded(id, lc, "") // acabou antes de haver quem ouvisse
 	}
-	go d.watchNoAnswer(id, lc, s, callNoAnswerLimit)
+	d.goSafe("chamada sem resposta", func() { d.watchNoAnswer(id, lc, s, callNoAnswerLimit) })
 	return nil
 }
 
@@ -178,7 +178,7 @@ func (d *Daemon) peerAnswered(id string, lc *liveCall, mic callMic, spk callSpea
 	callsMu.Unlock()
 	if current {
 		d.applyUpdate(lc.chat, lc.msgID, "other", callText(false, callOutDone, 0), false, true)
-		go d.watchSilence(id, lc, lc.session, spk, callSilenceCheck, callSilenceLimit)
+		d.goSafe("silêncio da chamada", func() { d.watchSilence(id, lc, lc.session, spk, callSilenceCheck, callSilenceLimit) })
 	}
 }
 

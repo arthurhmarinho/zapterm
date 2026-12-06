@@ -168,7 +168,7 @@ func (d *Daemon) onCallOffer(e *events.CallOffer) {
 	d.addCall(e.CallID, lc)
 	d.ensureName(from)
 	c := d.pushChat(m.Chat)
-	go func() {
+	d.goSafe("aviso de ligação recebida", func() {
 		id := d.notify(m, from, c.Name, "reject", "Recusar")
 		callsMu.Lock()
 		_, live := calls[e.CallID]
@@ -181,7 +181,7 @@ func (d *Daemon) onCallOffer(e *events.CallOffer) {
 		if done && d.desk != nil {
 			d.desk.close(id)
 		}
-	}()
+	})
 }
 
 // addCall guarda a chamada e, se ainda está tocando, avisa as TUIs. A oferta
@@ -196,7 +196,7 @@ func (d *Daemon) addCall(id string, lc *liveCall) {
 		lc.expired = true
 		return
 	}
-	lc.expiry = time.AfterFunc(left, func() { d.expireCall(id, lc) })
+	lc.expiry = d.afterFunc(left, "chamada expirou", func() { d.expireCall(id, lc) })
 	d.broadcastCall(id, lc, ipc.CallRinging, lc.offered)
 }
 
@@ -303,7 +303,7 @@ func (d *Daemon) onCallReject(e *events.CallReject) {
 	}
 	lc.declined = true
 	lc.stopTimer()
-	lc.expiry = time.AfterFunc(callHoldLimit, func() { forgetCall(e.CallID, lc) })
+	lc.expiry = d.afterFunc(callHoldLimit, "esquecer chamada", func() { forgetCall(e.CallID, lc) })
 	d.broadcastCall(e.CallID, lc, ipc.CallEnded, time.Now())
 	callsMu.Unlock()
 	d.closeCallNotif(lc)

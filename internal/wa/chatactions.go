@@ -246,7 +246,7 @@ func (d *Daemon) isBlocked(chat string) bool {
 
 // onBlocklist: bloqueou ou desbloqueou alguém no celular.
 func (d *Daemon) onBlocklist(ctx context.Context, e *events.Blocklist) {
-	go d.loadBlocklist() // mais simples e seguro que aplicar as mudanças uma a uma
+	d.goSafe("bloqueados", d.loadBlocklist) // mais simples e seguro que aplicar as mudanças uma a uma
 	for _, c := range e.Changes {
 		d.pushChat(d.normalize(ctx, c.JID).String())
 	}

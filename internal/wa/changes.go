@@ -47,7 +47,7 @@ func (d *Daemon) onChange(ctx context.Context, e *events.Message, live bool) boo
 		} else if live {
 			d.pushUpdate(chat, target)
 			if !e.Info.IsFromMe && r.GetText() != "" {
-				go d.notifyReaction(chat, target, sender, e.Info.PushName, r.GetText())
+				d.goSafe("aviso de reação", func() { d.notifyReaction(chat, target, sender, e.Info.PushName, r.GetText()) })
 			}
 		}
 		return true

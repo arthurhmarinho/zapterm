@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -198,4 +199,32 @@ func ownerOf(pid int) string {
 		return ""
 	}
 	return fmt.Sprintf("%d:%s", pid, start)
+}
+
+// TempInUse reúne os arquivos temporários (colados, gravações) que os envios
+// pendentes de todas as contas ainda vão usar: a limpeza do cache não pode
+// apagá-los. Se algum outbox não puder ser lido, devolve erro: sem saber o que
+// está em uso, não se apaga nada.
+func TempInUse() (map[string]bool, error) {
+	dir, err := paths.DataDir()
+	if err != nil {
+		return nil, err
+	}
+	files, err := filepath.Glob(filepath.Join(dir, "outbox-*.json"))
+	if err != nil {
+		return nil, err
+	}
+	use := map[string]bool{}
+	for _, f := range files {
+		items, err := read(f)
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", filepath.Base(f), err)
+		}
+		for _, it := range items {
+			for _, p := range it.Temp {
+				use[filepath.Clean(p)] = true
+			}
+		}
+	}
+	return use, nil
 }

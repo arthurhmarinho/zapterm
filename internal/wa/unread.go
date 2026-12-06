@@ -60,7 +60,7 @@ func (d *Daemon) scheduleUnreadPush() {
 	if unreadTimer != nil {
 		return
 	}
-	unreadTimer = time.AfterFunc(time.Second, func() {
+	unreadTimer = d.afterFunc(time.Second, "não lidas", func() {
 		unreadMu.Lock()
 		unreadTimer = nil
 		unreadMu.Unlock()

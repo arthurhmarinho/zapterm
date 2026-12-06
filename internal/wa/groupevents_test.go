@@ -347,3 +347,53 @@ func TestMensagemIndecifravel(t *testing.T) {
 		t.Errorf("visualização única: %+v", m)
 	}
 }
+
+// Depois do bloqueio temporário o whatsmeow não reconecta: o daemon agenda a
+// volta para o fim do bloqueio, mais a folga.
+func TestBloqueioTemporarioReconectaNoFim(t *testing.T) {
+	banJitter = func() time.Duration { return 20 * time.Millisecond }
+	t.Cleanup(func() { banJitter = func() time.Duration { return 5 * time.Second } })
+	d, _ := daemonComGrupo(t)
+	t.Cleanup(d.stopConnecting)
+	voltou := make(chan time.Time, 1)
+	d.connectFn = func() error { voltou <- time.Now(); return nil }
+	inicio := time.Now()
+	d.onEvent(&events.TemporaryBan{Code: events.TempBanBlockedByUsers, Expire: 100 * time.Millisecond})
+	select {
+	case at := <-voltou:
+		if at.Sub(inicio) < 100*time.Millisecond {
+			t.Fatalf("reconectou depois de %v, antes do fim do bloqueio", at.Sub(inicio))
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("não reconectou depois do bloqueio")
+	}
+}
+
+func TestAvisosDeConexao(t *testing.T) {
+	d, cli := daemonComGrupo(t)
+	estado := func() ipc.Status {
+		f := esperarEvento(cli, ipc.EvStatus, time.Second)
+		if f == nil {
+			t.Fatal("nenhum EvStatus")
+		}
+		var st ipc.Status
+		_ = json.Unmarshal(f.Data, &st)
+		return st
+	}
+	d.onEvent(&events.StreamReplaced{})
+	if st := estado(); st.State != "offline" || !strings.Contains(st.Note, "assumiu esta sessão") {
+		t.Fatalf("sessão trocada: %+v", st)
+	}
+	d.onEvent(&events.ConnectFailure{Reason: 500, Message: "xyz"})
+	if st := estado(); st.State != "offline" || !strings.Contains(st.Note, "500") || !strings.Contains(st.Note, "xyz") {
+		t.Fatalf("conexão recusada: %+v", st)
+	}
+	d.onEvent(&events.KeepAliveTimeout{})
+	if st := estado(); st.State != "connecting" {
+		t.Fatalf("sem resposta do servidor: %+v", st)
+	}
+	d.onEvent(&events.KeepAliveRestored{})
+	if st := estado(); st.State != "online" || st.Note != "" {
+		t.Fatalf("voltou: %+v", st)
+	}
+}

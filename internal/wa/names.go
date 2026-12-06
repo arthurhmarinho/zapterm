@@ -32,7 +32,7 @@ func (d *Daemon) nameChanged(ctx context.Context, jids ...types.JID) {
 		}
 	}
 	if len(d.namesPending) > 0 && d.namesTimer == nil {
-		d.namesTimer = time.AfterFunc(namesDelay, d.flushNames)
+		d.namesTimer = d.afterFunc(namesDelay, "nomes", d.flushNames)
 	}
 }
 

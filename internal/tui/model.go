@@ -284,7 +284,10 @@ func Run() error {
 		m.pendingOpen = ipc.Chat{JID: jid, Name: jid, LastStatus: -1}
 	}
 	defer func() { m.cli.Close() }()
-	_, err = tea.NewProgram(m).Run()
+	prog := tea.NewProgram(m)
+	stopHangup := quitOnHangup(prog)
+	_, err = prog.Run()
+	stopHangup()
 	m.persistDrafts() // o outbox já está no disco
 	m.cleanupAudio()
 	m.imgs.cleanup()

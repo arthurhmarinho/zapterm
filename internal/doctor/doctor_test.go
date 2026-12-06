@@ -3,6 +3,8 @@ package doctor
 import (
 	"bytes"
 	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -189,5 +191,61 @@ func TestAreaDeTransferenciaPorSessao(t *testing.T) {
 	}
 	if got := faltas(e); len(got) != 2 || got[0] != "wl-copy" {
 		t.Errorf("Wayland sem wl-clipboard: %v", got)
+	}
+}
+
+func linhaDe(ls []line, what string) (line, bool) {
+	for _, l := range ls {
+		if l.what == what {
+			return l, true
+		}
+	}
+	return line{}, false
+}
+
+func TestBancoDanificadoApareceNoRelatorio(t *testing.T) {
+	e := tudo()
+	e.Databases = func() []DBCheck {
+		return []DBCheck{
+			{Name: "banco de mensagens", Path: "/d/zapterm.db", Result: "ok"},
+			{Name: "banco da sessão", Path: "/d/session.db", Result: "*** in database main ***\nPage 5: btreeInitPage() returns error code 11"},
+		}
+	}
+	ls := Check(e)
+	if l, achou := linhaDe(ls, "banco de mensagens"); !achou || l.st != ok {
+		t.Fatalf("banco são: %+v", l)
+	}
+	l, achou := linhaDe(ls, "banco da sessão")
+	if !achou || l.st != falta || !strings.Contains(l.detail, "btreeInitPage") || !strings.Contains(l.hint, "/d/session.db") {
+		t.Fatalf("banco ruim: %+v", l)
+	}
+}
+
+func TestBancoQueNaoExisteOuNaoDeuParaConferirNaoFalha(t *testing.T) {
+	e := tudo()
+	e.Databases = func() []DBCheck {
+		return []DBCheck{{Name: "banco de mensagens", Missing: true}, {Name: "banco da sessão", Err: errors.New("travado")}}
+	}
+	for _, l := range Check(e) {
+		if strings.HasPrefix(l.what, "banco") && l.st != dica {
+			t.Errorf("%+v devia ser só dica", l)
+		}
+	}
+}
+
+// O doctor de verdade confere os arquivos do zapterm: um banco são passa, um que
+// o SQLite não abre aparece como falta.
+func TestCheckDatabasesComArquivosDeVerdade(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("ZAPTERM_DATA_DIR", dir)
+	if cs := checkDatabases(); !cs[0].Missing || !cs[1].Missing {
+		t.Fatalf("sem arquivos: %+v", cs)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "zapterm.db"), []byte(strings.Repeat("isto não é um banco sqlite ", 400)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cs := checkDatabases()
+	if cs[0].Missing || (cs[0].Err == nil && cs[0].Result == "ok") {
+		t.Fatalf("arquivo lixo passou: %+v", cs[0])
 	}
 }

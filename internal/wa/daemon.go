@@ -50,6 +50,7 @@ type Daemon struct {
 	status   ipc.Status
 	pairNote string             // aviso fixo da tela de login (ex.: desconectado pelo celular)
 	stop     context.CancelFunc // encerra o Run (desconectar)
+	runCtx   context.Context    // vale enquanto o Run durar; nil nos testes
 
 	groupNameFetch sync.Map // jid -> struct{}: evita buscar o mesmo grupo duas vezes
 	notif          *notifier
@@ -88,7 +89,20 @@ type Daemon struct {
 
 	statusMu    sync.Mutex
 	statusTimer *time.Timer // EvStatuses esperando juntar a rajada
+
+	commMu      sync.Mutex
+	commStarted bool // a busca das comunidades já foi feita (ou está em andamento)
+
+	connectFn func() error // nil = d.cli.Connect (reconnect.go)
+	connMu    sync.Mutex
+	connTimer *time.Timer // próxima tentativa de conectar
+	connTries int         // falhas seguidas (o espaço entre tentativas cresce)
+	connDone  bool        // o Run acabou: não agenda mais
 }
+
+// clientSetup é o gancho dos testes para trocar a rede do cliente logo depois de
+// criado (por exemplo, apontar o websocket para uma porta fechada).
+var clientSetup func(*whatsmeow.Client)
 
 // Run sobe o daemon e só volta quando ctx for cancelado ou algo fatal ocorrer.
 func Run(ctx context.Context, opt Options) error {
@@ -145,8 +159,19 @@ func Run(ctx context.Context, opt Options) error {
 	}
 	d.cfg = cfg
 	d.stop = stop
+	d.runCtx = ctx
 	d.cli = whatsmeow.NewClient(device, waLogger{log.With("mod", "whatsmeow")})
-	d.cli.AddEventHandler(d.onEvent)
+	// Sem rede ao subir, o whatsmeow segue tentando em segundo plano em vez de
+	// devolver o erro (o daemon não pode morrer por causa disso).
+	d.cli.InitialAutoReconnect = true
+	// O ack da mensagem só sai depois do handler: se o banco falhar, o handler
+	// devolve false, o ack não vai e o WhatsApp entrega a mensagem de novo. Por
+	// isso o handler é síncrono e nada lento (rede, notificação) pode ficar nele.
+	d.cli.SynchronousAck = true
+	d.cli.AddEventHandlerWithSuccessStatus(d.onEventAck)
+	if clientSetup != nil {
+		clientSetup(d.cli)
+	}
 	// Depois de onEvent: a chamada já está registrada quando a biblioteca a
 	// entrega. E antes de conectar, como ela exige.
 	d.enableCalls()
@@ -185,6 +210,11 @@ func Run(ctx context.Context, opt Options) error {
 	} else if n > 0 {
 		log.Info("cache de mídia limpo", "arquivos", n)
 	}
+	if n, err := pruneTemp(time.Now()); err != nil {
+		log.Warn("limpando temporários antigos", "err", err)
+	} else if n > 0 {
+		log.Info("temporários antigos apagados", "arquivos", n)
+	}
 	if n, err := pruneAvatars(time.Now()); err != nil {
 		log.Warn("limpando fotos de perfil", "err", err)
 	} else if n > 0 {
@@ -195,26 +225,45 @@ func Run(ctx context.Context, opt Options) error {
 	case pairingMode:
 		d.pairNote = staleNote
 		d.setPair("", "", d.pairNote)
-		go d.clearUnreadWidget() // a barra não mostra não lidas de uma sessão que saiu
-		go d.pairLoop(ctx)
+		d.goSafe("barra", d.clearUnreadWidget) // a barra não mostra não lidas de uma sessão que saiu
+		d.goSafe("pareamento", func() { d.pairLoop(ctx) })
 	case device.ID == nil:
 		if err := d.pair(ctx, opt.QROut, opt.Phone); err != nil {
 			return err
 		}
 	default:
-		if err := d.cli.Connect(); err != nil {
-			return fmt.Errorf("conectando: %w", err)
-		}
+		d.connect()
 	}
+	defer d.stopConnecting()
 	defer d.cli.Disconnect()
 	defer d.hangupAll() // antes de desconectar, para o aviso de fim sair
 	if d.paired() {
-		go d.resumeChanges(ctx)
+		d.goSafe("mudanças pendentes", func() { d.resumeChanges(ctx) })
 	}
-	go d.purgeLoop(ctx)
+	d.goSafe("limpeza", func() { d.purgeLoop(ctx) })
 
 	<-ctx.Done()
+	d.drainRequests()
 	return nil
+}
+
+// baseCtx é o contexto de onde saem os pedidos longos: acaba com o Run.
+func (d *Daemon) baseCtx() context.Context {
+	if d.runCtx != nil {
+		return d.runCtx
+	}
+	return context.Background()
+}
+
+// shutdownWait: quanto o encerramento espera os pedidos em andamento.
+var shutdownWait = 10 * time.Second
+
+// drainRequests recusa pedidos novos e espera os que estão no meio (um envio
+// não pode ser cortado pela desconexão, que vem logo depois, nos defer do Run).
+func (d *Daemon) drainRequests() {
+	if !d.srv.Shutdown(shutdownWait) {
+		d.log.Warn("encerrando com pedidos ainda em andamento", "esperou", shutdownWait)
+	}
 }
 
 func (d *Daemon) pair(ctx context.Context, out io.Writer, phone string) error {
@@ -278,20 +327,30 @@ func (d *Daemon) setStatus(state string) {
 
 // ---------- eventos do WhatsApp ----------
 
+// onEventAck é o handler registrado no whatsmeow: false só quando uma mensagem
+// recebida não pôde ser gravada.
+func (d *Daemon) onEventAck(evt any) bool {
+	if e, ok := evt.(*events.Message); ok {
+		return d.onMessage(context.Background(), e, true)
+	}
+	d.onEvent(evt)
+	return true
+}
+
 func (d *Daemon) onEvent(evt any) {
 	ctx := context.Background()
 	switch e := evt.(type) {
 	case *events.Connected:
 		d.setStatus("online")
-		go d.pushUnread(true) // o widget pode ter subido antes do daemon
+		d.goSafe("não lidas", func() { d.pushUnread(true) }) // o widget pode ter subido antes do daemon
 		d.refreshAppState()
 		d.syncCommunities()
 		// Reconectou: o servidor esqueceu a presença; manda de novo.
 		availMu.Lock()
 		availSent = nil
 		availMu.Unlock()
-		go d.syncAvailability()
-		go d.loadBlocklist()
+		d.goSafe("presença", d.syncAvailability)
+		d.goSafe("bloqueados", d.loadBlocklist)
 	case *events.PairSuccess:
 		d.claimOwner(e.ID.User)
 	case *events.Disconnected:
@@ -299,10 +358,22 @@ func (d *Daemon) onEvent(evt any) {
 			d.setStatus("offline")
 		}
 	case *events.StreamReplaced:
-		d.setStatus("offline")
 		d.log.Warn("outra instância conectou com a mesma sessão")
+		d.setNote(replacedNote)
+	case *events.ConnectFailure:
+		d.log.Error("o WhatsApp recusou a conexão", "motivo", int(e.Reason), "msg", e.Message)
+		d.setNote(connectFailureNote(e))
+	case *events.KeepAliveTimeout:
+		// O whatsmeow reconecta sozinho; até lá a conexão está duvidosa.
+		if d.paired() {
+			d.setStatus("connecting")
+		}
+	case *events.KeepAliveRestored:
+		if d.paired() {
+			d.setStatus("online")
+		}
 	case *events.LoggedOut:
-		go d.onLoggedOut(e) // espera o whatsmeow apagar a sessão e encerra o daemon
+		d.goSafe("sessão encerrada", func() { d.onLoggedOut(e) }) // espera o whatsmeow apagar a sessão e encerra o daemon
 	case *events.Message:
 		d.onMessage(ctx, e, true)
 	case *events.HistorySync:
@@ -332,6 +403,9 @@ func (d *Daemon) onEvent(evt any) {
 	case *events.TemporaryBan:
 		d.log.Error("número bloqueado por um tempo", "code", e.Code, "expira", e.Expire)
 		d.setNote(banNote(e))
+		// O whatsmeow não reconecta depois do bloqueio: volta quando ele acabar
+		// (mais um pouco, para os aparelhos não voltarem todos no mesmo segundo).
+		d.connectLater(e.Expire + banJitter())
 	case *events.ClientOutdated:
 		d.log.Error("o WhatsApp recusou esta versão")
 		d.setNote(outdatedNote)
@@ -396,14 +470,16 @@ func (d *Daemon) onEvent(evt any) {
 	}
 }
 
-func (d *Daemon) onMessage(ctx context.Context, e *events.Message, live bool) {
+// onMessage devolve false quando a mensagem devia ser gravada e o banco falhou:
+// quem recebe do WhatsApp então não confirma, para ela chegar de novo.
+func (d *Daemon) onMessage(ctx context.Context, e *events.Message, live bool) (saved bool) {
 	isStatus := isStatusJID(e.Info.Chat)
 	unwrapEvent(e)
 	chat := d.normalize(ctx, e.Info.Chat)
 	if d.onEphemeralSetting(ctx, e) || d.onPollVote(ctx, e) || d.onEventResponse(ctx, e) || d.onPinMessage(ctx, e) ||
 		d.onKeepInChat(ctx, e) || d.onChange(ctx, e, live) { // edição, remoção ou reação: muda outra mensagem
 		d.dropPending(chat.String(), e.Info.ID)
-		return
+		return true
 	}
 	kind, text := describe(e.Message)
 	if e.Message.GetCallLogMesssage() != nil && chat.Server != types.GroupServer {
@@ -411,7 +487,7 @@ func (d *Daemon) onMessage(ctx context.Context, e *events.Message, live bool) {
 	}
 	if kind == "" {
 		d.dropPending(chat.String(), e.Info.ID)
-		return
+		return true
 	}
 	sender := d.normalize(ctx, e.Info.Sender)
 	m := ipc.Message{
@@ -430,7 +506,7 @@ func (d *Daemon) onMessage(ctx context.Context, e *events.Message, live bool) {
 		m.Expires = e.Info.Timestamp.Add(statusTTL).UnixMilli() // status some em 24 h
 	}
 	if m.Expires > 0 && m.Expires <= time.Now().UnixMilli() {
-		return // temporária que já venceu (histórico antigo)
+		return true // temporária que já venceu (histórico antigo)
 	}
 	if m.Quote != nil && m.Quote.Sender != "" {
 		if q, err := types.ParseJID(m.Quote.Sender); err == nil {
@@ -451,12 +527,12 @@ func (d *Daemon) onMessage(ctx context.Context, e *events.Message, live bool) {
 		d.dropPending(from.String(), m.ID) // a linha ficou pelo LID, antes de o número ser conhecido
 	}
 	if !isStatus && d.fillPending(ctx, m, raw) {
-		return // era esperada: já contou e notificou
+		return true // era esperada: já contou e notificou
 	}
 	isNew, err := d.st.SaveMessage(m, raw, isGroup, live && !m.FromMe)
 	if err != nil {
 		d.log.Error("gravando mensagem", "err", err)
-		return
+		return false
 	}
 	if !isNew && historyEdit(e) {
 		// Edição vinda do histórico (do seu celular): o whatsmeow a entrega
@@ -480,10 +556,10 @@ func (d *Daemon) onMessage(ctx context.Context, e *events.Message, live bool) {
 		if live && isNew {
 			d.pushStatuses()
 		}
-		return // status: sem notificação nem lista; a tela de status lê do banco
+		return true // status: sem notificação nem lista; a tela de status lê do banco
 	}
 	if !live || !isNew {
-		return
+		return true
 	}
 	// Quem manda numa conversa temporária manda com o prazo dela: serve para
 	// aprender o prazo se o aviso de mudança se perdeu.
@@ -505,8 +581,9 @@ func (d *Daemon) onMessage(ctx context.Context, e *events.Message, live bool) {
 	d.ensureName(chat)
 	c := d.pushChat(m.Chat)
 	if !m.FromMe && m.Kind != "revoked" {
-		go d.notify(m, chat, c.Name)
+		d.goSafe("notificação", func() { d.notify(m, chat, c.Name) })
 	}
+	return true
 }
 
 // historyEdit: a mensagem do histórico é uma edição (ParseWebMessage troca o
@@ -791,15 +868,27 @@ func (d *Daemon) ensureName(jid types.JID) {
 	if _, loaded := d.groupNameFetch.LoadOrStore(jid.String(), struct{}{}); loaded {
 		return
 	}
-	go func() {
+	d.goSafe("nome do grupo", func() {
 		if c, err := d.st.Chat(jid.String()); err == nil && c.Name != "" {
 			return
 		}
+		// Sem o nome no fim (falha de rede, nome vazio), a próxima mensagem
+		// do chat tenta de novo: só a busca que deu certo fica marcada.
+		done := false
+		defer func() {
+			if !done {
+				d.groupNameFetch.Delete(jid.String())
+			}
+		}()
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
 		var name string
 		if jid.Server == types.GroupServer {
-			info, err := d.cli.GetGroupInfo(ctx, jid)
+			get := d.groupInfoFn
+			if get == nil {
+				get = d.cli.GetGroupInfo
+			}
+			info, err := get(ctx, jid)
 			if err != nil {
 				d.log.Warn("nome do grupo", "jid", jid, "err", err)
 				return
@@ -817,9 +906,10 @@ func (d *Daemon) ensureName(jid types.JID) {
 			return
 		}
 		if err := d.st.SetChatName(jid.String(), name); err == nil {
+			done = true
 			d.pushChat(jid.String())
 		}
-	}()
+	})
 }
 
 // ---------- pedidos da TUI ----------
@@ -1084,7 +1174,8 @@ func (d *Daemon) handle(conn uint64, req ipc.Request) (res any, err error) {
 			return d.sendImage(ctx, req.Chat, req.Path, req.Text, req.ReplyTo, parseSendOpts(req.Options))
 		})
 	case ipc.OpTranscribe:
-		tctx, tcancel := context.WithTimeout(context.Background(), 10*time.Minute)
+		// Do contexto do Run: ao encerrar o daemon, o whisper para junto.
+		tctx, tcancel := context.WithTimeout(d.baseCtx(), 10*time.Minute)
 		defer tcancel()
 		return d.transcribe(tctx, req.Chat, req.Msg)
 	case ipc.OpMedia:

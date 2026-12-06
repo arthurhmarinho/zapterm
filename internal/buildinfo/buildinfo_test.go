@@ -36,3 +36,27 @@ func TestResolve(t *testing.T) {
 		}
 	}
 }
+
+func TestNewer(t *testing.T) {
+	casos := []struct {
+		a, b string
+		want bool
+	}{
+		{"0.2.0", "0.1.9", true},
+		{"0.1.9", "0.2.0", false},
+		{"v0.10.0", "0.9.0", true}, // número, não texto
+		{"0.1.1", "0.1.1", false},
+		{"v0.2.0-rc1", "0.1.9", true},
+		{"0.2.0+dirty", "0.2.0", false},
+		{"1.0", "0.9.9", true},
+		{"dev", "0.1.0", false},
+		{"0.1.0", "dev", false},
+		{"", "0.1.0", false},
+		{"a.b.c", "0.1.0", false},
+	}
+	for _, c := range casos {
+		if got := Newer(c.a, c.b); got != c.want {
+			t.Errorf("Newer(%q, %q) = %v", c.a, c.b, got)
+		}
+	}
+}

@@ -306,3 +306,81 @@ func TestIDsDeMensagem(t *testing.T) {
 		}
 	}
 }
+
+// Encerrar espera o pedido que está no meio e recusa os novos.
+func TestShutdownEsperaOsPedidosEmAndamento(t *testing.T) {
+	solta := make(chan struct{})
+	comecou := make(chan struct{}, 1)
+	srv, sock := servidor(t, func(_ uint64, r Request) (any, error) {
+		if r.Op == OpSend {
+			comecou <- struct{}{}
+			<-solta
+		}
+		return "ok", nil
+	})
+	cl, err := Dial(sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cl.Close()
+	envio := make(chan error, 1)
+	go func() { envio <- cl.Call(Request{Op: OpSend, Chat: "c", Text: "oi"}, nil) }()
+	<-comecou
+
+	acabou := make(chan bool, 1)
+	go func() { acabou <- srv.Shutdown(5 * time.Second) }()
+	select {
+	case <-acabou:
+		t.Fatal("o Shutdown não esperou o envio em andamento")
+	case <-time.After(100 * time.Millisecond):
+	}
+	// Pedido novo é recusado, não fica pendurado.
+	if err := cl.Call(Request{Op: OpStatus}, nil); err == nil || !strings.Contains(err.Error(), ErrShuttingDown.Error()) {
+		t.Fatalf("pedido depois do Shutdown: %v", err)
+	}
+	close(solta)
+	if err := <-envio; err != nil {
+		t.Fatalf("o envio em andamento foi cortado: %v", err)
+	}
+	select {
+	case ok := <-acabou:
+		if !ok {
+			t.Fatal("Shutdown disse que sobrou pedido")
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("o Shutdown não terminou depois do envio")
+	}
+}
+
+// Pedido que não acaba não prende o encerramento além do prazo.
+func TestShutdownTemPrazo(t *testing.T) {
+	solta := make(chan struct{})
+	defer close(solta)
+	comecou := make(chan struct{}, 1)
+	srv, sock := servidor(t, func(_ uint64, r Request) (any, error) {
+		comecou <- struct{}{}
+		<-solta
+		return nil, nil
+	})
+	cl, err := Dial(sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cl.Close()
+	go cl.Call(Request{Op: OpSend, Chat: "c"}, nil)
+	<-comecou
+	inicio := time.Now()
+	if srv.Shutdown(100 * time.Millisecond) {
+		t.Fatal("devolveu true com pedido pendente")
+	}
+	if d := time.Since(inicio); d < 100*time.Millisecond || d > time.Second {
+		t.Fatalf("esperou %v", d)
+	}
+}
+
+func TestShutdownSemPedidosVoltaNaHora(t *testing.T) {
+	srv, _ := servidor(t, func(uint64, Request) (any, error) { return nil, nil })
+	if !srv.Shutdown(time.Minute) {
+		t.Fatal("sem pedidos devia voltar true")
+	}
+}

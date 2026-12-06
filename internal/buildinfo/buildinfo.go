@@ -6,6 +6,8 @@ package buildinfo
 import (
 	"regexp"
 	"runtime/debug"
+	"strconv"
+	"strings"
 )
 
 var (
@@ -55,4 +57,40 @@ func resolve(version, commit, date string, bi *debug.BuildInfo, ok bool) (string
 		}
 	}
 	return version, commit, date
+}
+
+// Newer diz se a versão a é mais nova que b (0.2.0 > 0.1.9; "v" e sufixos como
+// -rc1 ou +dirty são ignorados). Versão que não é número ("dev") nunca é maior
+// nem menor: fica falso.
+func Newer(a, b string) bool {
+	pa, okA := parseVersion(a)
+	pb, okB := parseVersion(b)
+	if !okA || !okB {
+		return false
+	}
+	for i := range pa {
+		if pa[i] != pb[i] {
+			return pa[i] > pb[i]
+		}
+	}
+	return false
+}
+
+func parseVersion(v string) (out [3]int, ok bool) {
+	v = strings.TrimPrefix(strings.TrimSpace(v), "v")
+	if i := strings.IndexAny(v, "-+"); i >= 0 {
+		v = v[:i]
+	}
+	parts := strings.Split(v, ".")
+	if len(parts) == 0 || len(parts) > 3 {
+		return out, false
+	}
+	for i, p := range parts {
+		n, err := strconv.Atoi(p)
+		if err != nil || n < 0 {
+			return out, false
+		}
+		out[i] = n
+	}
+	return out, true
 }

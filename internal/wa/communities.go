@@ -3,7 +3,6 @@ package wa
 import (
 	"context"
 	"errors"
-	"sync"
 	"time"
 
 	"go.mau.fi/whatsmeow/types"
@@ -15,37 +14,44 @@ import (
 // comunidade são; a lista mostra "Comunidade › Grupo" e junta os grupos
 // da mesma comunidade.
 
-var communitiesOnce sync.Once
-
 func (d *Daemon) syncCommunities() {
-	communitiesOnce.Do(func() {
-		go func() {
-			ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
-			defer cancel()
-			groups, err := d.cli.GetJoinedGroups(ctx)
-			if err != nil {
-				d.log.Warn("comunidades", "err", err)
-				communitiesOnce = sync.Once{} // tenta de novo na próxima conexão
-				return
+	// Uma busca por vez (e uma só enquanto der certo). Mutex e marca, não
+	// sync.Once: o Once não pode ser refeito sem corrida.
+	d.commMu.Lock()
+	started := d.commStarted
+	d.commStarted = true
+	d.commMu.Unlock()
+	if started {
+		return
+	}
+	d.goSafe("comunidades", func() {
+		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+		defer cancel()
+		groups, err := d.cli.GetJoinedGroups(ctx)
+		if err != nil {
+			d.log.Warn("comunidades", "err", err)
+			d.commMu.Lock()
+			d.commStarted = false // tenta de novo na próxima conexão
+			d.commMu.Unlock()
+			return
+		}
+		n := 0
+		for _, g := range groups {
+			jid := g.JID.String()
+			switch {
+			case g.IsParent:
+				d.st.PutCommunity(jid, g.Name)
+			case !g.LinkedParentJID.IsEmpty():
+				d.st.SetGroupParent(jid, g.LinkedParentJID.String(), g.IsDefaultSubGroup)
+				n++
+			default:
+				d.st.SetGroupParent(jid, "", false)
 			}
-			n := 0
-			for _, g := range groups {
-				jid := g.JID.String()
-				switch {
-				case g.IsParent:
-					d.st.PutCommunity(jid, g.Name)
-				case !g.LinkedParentJID.IsEmpty():
-					d.st.SetGroupParent(jid, g.LinkedParentJID.String(), g.IsDefaultSubGroup)
-					n++
-				default:
-					d.st.SetGroupParent(jid, "", false)
-				}
-			}
-			d.log.Info("comunidades sincronizadas", "grupos", n)
-			if n > 0 {
-				d.srv.Broadcast(ipc.EvReload, nil)
-			}
-		}()
+		}
+		d.log.Info("comunidades sincronizadas", "grupos", n)
+		if n > 0 {
+			d.srv.Broadcast(ipc.EvReload, nil)
+		}
 	})
 }
 

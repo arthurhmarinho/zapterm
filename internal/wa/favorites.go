@@ -35,7 +35,7 @@ var appStateOnce sync.Once
 // recuperadas pelo celular vêm só as mudanças novas (needsFullSync).
 func (d *Daemon) refreshAppState() {
 	appStateOnce.Do(func() {
-		go func() {
+		d.goSafe("app state", func() {
 			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 			defer cancel()
 			defer d.recovery.holdEvents(&d.cli.EmitAppStateEventsOnFullSync)()
@@ -47,7 +47,7 @@ func (d *Daemon) refreshAppState() {
 			favs, _ := d.st.Favorites()
 			d.log.Info("figurinhas favoritas sincronizadas", "total", len(favs))
 			d.srv.Broadcast(ipc.EvReload, nil) // listas do celular chegaram junto
-		}()
+		})
 	})
 }
 
@@ -163,7 +163,7 @@ func (d *Daemon) favoriteStickers(ctx context.Context, offset, limit int) (ipc.S
 		var wg sync.WaitGroup
 		for j, f := range batch {
 			wg.Add(1)
-			go func() {
+			d.goSafe("figurinhas favoritas", func() {
 				defer wg.Done()
 				md, _, err := d.downloadFavorite(ctx, f.Key)
 				switch {
@@ -180,7 +180,7 @@ func (d *Daemon) favoriteStickers(ctx context.Context, offset, limit int) (ipc.S
 					got[j] = &ipc.Sticker{Chat: favoriteChat, ID: f.Key, Preview: md.Preview, Width: md.Width,
 						Height: md.Height, Frames: md.Frames, Delays: md.Delays}
 				}
-			}()
+			})
 		}
 		wg.Wait()
 		for _, st := range got {

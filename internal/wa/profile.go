@@ -38,15 +38,15 @@ func (d *Daemon) profile(ctx context.Context, chat string) (*ipc.Profile, error)
 	var wg sync.WaitGroup
 	var photo *ipc.Media
 	wg.Add(2)
-	go func() {
+	d.goSafe("perfil: foto", func() {
 		defer wg.Done()
 		if ph, err := d.fullPhoto(ctx, jid); err == nil {
 			photo = ph
 		} else if !errors.Is(err, whatsmeow.ErrProfilePictureNotSet) && !errors.Is(err, whatsmeow.ErrProfilePictureUnauthorized) {
 			d.log.Debug("foto do perfil", "err", err)
 		}
-	}()
-	go func() {
+	})
+	d.goSafe("perfil: mídias", func() {
 		defer wg.Done()
 		if media, err := d.st.MediaMessages(chat, 12); err == nil {
 			d.fillSenders(ctx, media)
@@ -56,7 +56,7 @@ func (d *Daemon) profile(ctx context.Context, chat string) (*ipc.Profile, error)
 		if counts, err := d.st.GalleryCounts(chat); err == nil {
 			p.Counts = counts
 		}
-	}()
+	})
 
 	switch jid.Server {
 	case types.GroupServer:

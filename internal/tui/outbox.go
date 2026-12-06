@@ -204,6 +204,18 @@ func removeTemp(it outbox.Item) {
 	}
 }
 
+// discardAttachment apaga o que o zapterm criou para um anexo descartado (o
+// print colado e as prévias); arquivo escolhido pelo usuário não é tocado.
+func discardAttachment(a *attachment) {
+	for _, x := range append([]attachment{*a}, a.more...) {
+		for _, p := range []string{x.path, x.preview} {
+			if isTemp(p) {
+				_ = os.Remove(p)
+			}
+		}
+	}
+}
+
 // isTemp: arquivo que o próprio zapterm criou para enviar (colado, gravação).
 func isTemp(p string) bool {
 	base, err := paths.CacheDir()

@@ -1536,3 +1536,35 @@ func (s *Store) Transcripts(chat string, ids []string) map[string]string {
 	}
 	return out
 }
+
+// QuickCheck roda PRAGMA quick_check num banco SQLite, só para leitura (vale com
+// o daemon rodando, o WAL deixa). Devolve "ok" ou os primeiros problemas.
+func QuickCheck(path string) (string, error) {
+	db, err := sql.Open("sqlite", "file:"+path+"?mode=ro&_pragma=busy_timeout(5000)")
+	if err != nil {
+		return "", err
+	}
+	defer db.Close()
+	rows, err := db.Query(`PRAGMA quick_check`)
+	if err != nil {
+		return "", err
+	}
+	defer rows.Close()
+	var problems []string
+	for rows.Next() {
+		var line string
+		if err := rows.Scan(&line); err != nil {
+			return "", err
+		}
+		if line != "ok" && len(problems) < 3 {
+			problems = append(problems, line)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return "", err
+	}
+	if len(problems) == 0 {
+		return "ok", nil
+	}
+	return strings.Join(problems, "; "), nil
+}

@@ -111,7 +111,12 @@ func (d *Daemon) openTerminal(env ...string) error {
 	cmd := exec.Command(argv[0], argv[1:]...)
 	cmd.Env = append(os.Environ(), env...)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
-	return startTerminal(cmd)
+	if err := startTerminal(cmd); err != nil {
+		return err
+	}
+	// Sem o Wait o processo que sair vira zumbi até o daemon acabar.
+	d.goSafe("janela do terminal", func() { _ = cmd.Wait() })
+	return nil
 }
 
 // startTerminal abre a janela; os testes trocam, para nenhum abrir uma de

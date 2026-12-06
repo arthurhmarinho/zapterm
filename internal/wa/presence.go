@@ -152,13 +152,13 @@ func (d *Daemon) subscribePresence(chat string) {
 	if err != nil || jid.Server != types.DefaultUserServer {
 		return
 	}
-	go func() {
+	d.goSafe("presença", func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 		if err := d.cli.SubscribePresence(ctx, jid); err != nil {
 			d.log.Debug("assinando presença", "err", err)
 		}
-	}()
+	})
 }
 
 // sendTyping mostra aos outros que você está digitando ou gravando.

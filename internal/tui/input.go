@@ -304,6 +304,7 @@ func (m *model) onKey(k tea.KeyPressMsg) tea.Cmd {
 			m.input.Reset()
 			m.layout()
 		case m.attach != nil:
+			discardAttachment(m.attach)
 			m.attach = nil
 			m.layout()
 		case m.replyTo != nil:

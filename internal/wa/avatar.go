@@ -200,7 +200,7 @@ func (d *Daemon) startAvatarFetch(jid types.JID) *avatarFetch {
 	}
 	f := &avatarFetch{done: make(chan struct{})}
 	av.inflight[key] = f
-	go d.runAvatarFetch(jid, f)
+	d.goSafe("foto de perfil", func() { d.runAvatarFetch(jid, f) })
 	return f
 }
 

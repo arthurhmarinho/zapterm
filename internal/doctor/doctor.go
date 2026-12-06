@@ -19,6 +19,7 @@ import (
 	"github.com/arthurhmarinho/zapterm/internal/daemonctl"
 	"github.com/arthurhmarinho/zapterm/internal/ipc"
 	"github.com/arthurhmarinho/zapterm/internal/paths"
+	"github.com/arthurhmarinho/zapterm/internal/store"
 	"github.com/arthurhmarinho/zapterm/internal/tui"
 	"github.com/arthurhmarinho/zapterm/internal/wa"
 )
@@ -43,8 +44,39 @@ type Env struct {
 	// Daemon: running = há algo atendendo o socket; h/err é a resposta ao
 	// OpHello (err de operação desconhecida: daemon anterior a ela).
 	Daemon func() (h ipc.Hello, running bool, err error)
+	// Databases confere os bancos de dados (PRAGMA quick_check); nil = não confere.
+	Databases func() []DBCheck
 	// Color liga as cores ANSI.
 	Color bool
+}
+
+// DBCheck é o resultado da conferência de um banco.
+type DBCheck struct {
+	Name, Path string
+	Missing    bool   // o arquivo ainda não existe
+	Result     string // "ok" ou o que o quick_check achou
+	Err        error  // não deu para conferir
+}
+
+// checkDatabases confere os bancos do zapterm (mensagens) e do whatsmeow (sessão).
+func checkDatabases() []DBCheck {
+	var out []DBCheck
+	for _, d := range []struct {
+		name string
+		path func() (string, error)
+	}{{"banco de mensagens", paths.MessagesDB}, {"banco da sessão", paths.SessionDB}} {
+		p, err := d.path()
+		c := DBCheck{Name: d.name, Path: p, Err: err}
+		if err == nil {
+			if _, serr := os.Stat(p); os.IsNotExist(serr) {
+				c.Missing = true
+			} else {
+				c.Result, c.Err = store.QuickCheck(p)
+			}
+		}
+		out = append(out, c)
+	}
+	return out
 }
 
 // System monta o Env com o sistema de verdade.
@@ -69,7 +101,8 @@ func System(cfg config.Config, color bool) Env {
 			h, err := c.Hello()
 			return h, true, err
 		},
-		Color: color,
+		Databases: checkDatabases,
+		Color:     color,
 	}
 }
 
@@ -251,8 +284,26 @@ func Check(e Env) []line {
 		add(line{falta, "XDG_RUNTIME_DIR", "o socket do daemon cai para " + paths.Socket(),
 			"é definida pelo login (systemd-logind ou elogind/seatd); em sessão sem ela o zapterm ainda funciona"})
 	}
+	if e.Databases != nil {
+		for _, c := range e.Databases() {
+			out = append(out, dbLine(c))
+		}
+	}
 	out = append(out, daemonLine(e))
 	return out
+}
+
+func dbLine(c DBCheck) line {
+	switch {
+	case c.Missing:
+		return line{dica, c.Name, "ainda não existe (é criado ao conectar)", ""}
+	case c.Err != nil:
+		return line{dica, c.Name, "não deu para conferir: " + c.Err.Error(), ""}
+	case c.Result != "ok":
+		return line{falta, c.Name, "danificado (quick_check: " + c.Result + ")",
+			"faça uma cópia de " + c.Path + " e, se o daemon não sobe, mova o arquivo: o zapterm cria outro (o histórico volta do celular)"}
+	}
+	return line{ok, c.Name, "íntegro (quick_check)", ""}
 }
 
 func binLine(e Env, bin, what string, p pkgs) line {

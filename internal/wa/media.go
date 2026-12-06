@@ -235,7 +235,7 @@ func gifFrames(path, base string, md *ipc.Media) error {
 		"filesrc", "location="+path, "!", "decodebin", "!", "videoconvert", "!", "videorate", "!",
 		"video/x-raw,framerate=10/1", "!", "videoscale", "!", "video/x-raw,width=320,pixel-aspect-ratio=1/1", "!",
 		"pngenc", "!", "multifilesink", "location="+filepath.Join(dir, "%03d.png"))
-	if out, err := cmd.CombinedOutput(); err != nil {
+	if out, err := combinedOwned(cmd); err != nil {
 		return fmt.Errorf("gst: %v %s", err, bytes.TrimSpace(out))
 	}
 	files, _ := filepath.Glob(filepath.Join(dir, "*.png"))
@@ -587,7 +587,7 @@ func (d *Daemon) recentStickers(ctx context.Context) ([]ipc.Sticker, error) {
 	var wg sync.WaitGroup
 	for i, c := range cands {
 		wg.Add(1)
-		go func() {
+		d.goSafe("mídia: candidatos", func() {
 			defer wg.Done()
 			sem <- struct{}{}
 			defer func() { <-sem }()
@@ -597,7 +597,7 @@ func (d *Daemon) recentStickers(ctx context.Context) ([]ipc.Sticker, error) {
 			}
 			out[i] = &ipc.Sticker{Chat: c.chat, ID: c.id, Preview: md.Preview, Width: md.Width, Height: md.Height,
 				Frames: md.Frames, Delays: md.Delays}
-		}()
+		})
 	}
 	wg.Wait()
 	list := []ipc.Sticker{}

@@ -3,6 +3,7 @@ package wa
 import (
 	"context"
 	"errors"
+	"fmt"
 	"testing"
 	"time"
 
@@ -84,30 +85,35 @@ func TestOperacoesQueEnviam(t *testing.T) {
 	}
 	for _, c := range casos {
 		for _, falha := range []bool{false, true} {
-			d, _ := daemonComGrupo(t)
-			_, _ = d.st.SetEphemeral(g, 86400)
-			agora := time.Now()
-			d.onMessage(context.Background(), evento("minha", de(grupoJID, euJID), agora, textoE2E("oi")), false)
-			d.onMessage(context.Background(), evento("dela", de(grupoJID, ana), agora, textoE2E("olá")), false)
-			var saiu []*waE2E.Message
-			d.sendFn = func(_ context.Context, _ types.JID, m *waE2E.Message) (whatsmeow.SendResponse, error) {
-				saiu = append(saiu, proto.Clone(m).(*waE2E.Message))
-				if falha {
-					return whatsmeow.SendResponse{}, errors.New("recusado")
+			// Subteste: cada daemon fecha antes do próximo (descritores abertos). O nome
+			// entra no caminho do banco e do socket: sem "#" (começa o fragmento da URI do
+			// SQLite e todos os bancos viram um só) e curto (limite do caminho do socket).
+			t.Run(fmt.Sprintf("%s_%v", c.nome, falha), func(t *testing.T) {
+				d, _ := daemonComGrupo(t)
+				_, _ = d.st.SetEphemeral(g, 86400)
+				agora := time.Now()
+				d.onMessage(context.Background(), evento("minha", de(grupoJID, euJID), agora, textoE2E("oi")), false)
+				d.onMessage(context.Background(), evento("dela", de(grupoJID, ana), agora, textoE2E("olá")), false)
+				var saiu []*waE2E.Message
+				d.sendFn = func(_ context.Context, _ types.JID, m *waE2E.Message) (whatsmeow.SendResponse, error) {
+					saiu = append(saiu, proto.Clone(m).(*waE2E.Message))
+					if falha {
+						return whatsmeow.SendResponse{}, errors.New("recusado")
+					}
+					return whatsmeow.SendResponse{ID: "saiu", Timestamp: agora}, nil
 				}
-				return whatsmeow.SendResponse{ID: "saiu", Timestamp: agora}, nil
-			}
-			_, err := d.handle(1, c.req)
-			if (err != nil) != falha {
-				t.Errorf("%s (falha %v): %v", c.nome, falha, err)
-				continue
-			}
-			if len(saiu) != 1 || !c.mandou(saiu[0]) {
-				t.Errorf("%s: mandou %v", c.nome, saiu)
-			}
-			if c.gravou(d) == falha {
-				t.Errorf("%s (falha %v): gravou %v", c.nome, falha, !falha)
-			}
+				_, err := d.handle(1, c.req)
+				if (err != nil) != falha {
+					t.Errorf("%s (falha %v): %v", c.nome, falha, err)
+					return
+				}
+				if len(saiu) != 1 || !c.mandou(saiu[0]) {
+					t.Errorf("%s: mandou %v", c.nome, saiu)
+				}
+				if c.gravou(d) == falha {
+					t.Errorf("%s (falha %v): gravou %v", c.nome, falha, !falha)
+				}
+			})
 		}
 	}
 }

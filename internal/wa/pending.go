@@ -54,7 +54,7 @@ func (d *Daemon) onUndecryptable(ctx context.Context, e *events.UndecryptableMes
 	d.ensureName(chat)
 	c := d.pushChat(m.Chat)
 	if !m.FromMe && m.Kind != "revoked" {
-		go d.notify(m, chat, c.Name)
+		d.goSafe("notificação", func() { d.notify(m, chat, c.Name) })
 	}
 }
 

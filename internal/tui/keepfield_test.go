@@ -1,9 +1,14 @@
 package tui
 
 import (
+	"os"
+	"path/filepath"
 	"testing"
 
+	tea "charm.land/bubbletea/v2"
+
 	"github.com/arthurhmarinho/zapterm/internal/ipc"
+	"github.com/arthurhmarinho/zapterm/internal/paths"
 )
 
 // Abrir uma conversa pela notificação ou por um resultado da busca não apaga
@@ -58,5 +63,39 @@ func TestAbrirNaoPerdeNemDesviaOQueSeEscreve(t *testing.T) {
 				t.Fatalf("%v %q", m.editing, m.input.Value())
 			}
 		})
+	}
+}
+
+// O Esc que descarta um anexo apaga o que o zapterm criou (print colado, prévia),
+// mas não o arquivo que o usuário escolheu.
+func TestEscDescartaOAnexoTemporario(t *testing.T) {
+	dados(t)
+	t.Setenv("XDG_CACHE_HOME", t.TempDir()) // o teste cria arquivos no cache
+	m := tuiNova(t, novoDaemonFalso(t))
+	cache, err := paths.CacheDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(cache, "paste")
+	_ = os.MkdirAll(dir, 0o700)
+	colado, prev, outro := filepath.Join(dir, "a.png"), filepath.Join(dir, "a.preview.png"), filepath.Join(dir, "b.png")
+	meu := filepath.Join(t.TempDir(), "meu.pdf")
+	for _, p := range []string{colado, prev, outro, meu} {
+		if err := os.WriteFile(p, []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	m.attach = &attachment{path: colado, preview: prev, image: true, more: []attachment{{path: outro}, {path: meu}}}
+	tecla(m, tea.KeyPressMsg{Code: tea.KeyEscape})
+	if m.attach != nil {
+		t.Fatal("o anexo não saiu")
+	}
+	for _, p := range []string{colado, prev, outro} {
+		if _, err := os.Stat(p); !os.IsNotExist(err) {
+			t.Errorf("%s devia ter sido apagado", filepath.Base(p))
+		}
+	}
+	if _, err := os.Stat(meu); err != nil {
+		t.Errorf("o arquivo do usuário foi apagado: %v", err)
 	}
 }
