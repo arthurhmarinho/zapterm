@@ -41,9 +41,10 @@ func TestMain(m *testing.M) {
 }
 
 // daemonDeTeste: "novo" responde como a versão atual, "antigo" não conhece
-// hello nem shutdown, "outra" é de outra versão, "morre" sai na hora e
+// hello nem shutdown, "outra" é de outra versão, "morre" sai na hora,
 // "lento" é de outra versão e demora a soltar a trava depois de fechar o
-// socket. Como o de verdade, cada um segura o daemon.lock enquanto vive.
+// socket, "sem-socket" segura o lock com PID mas fica sem socket no disco,
+// e "sem-socket-sai" segura o lock brevemente e sai sem abrir socket.
 func daemonDeTeste(modo string) {
 	if modo == "morre" {
 		os.Exit(3)
@@ -53,10 +54,25 @@ func daemonDeTeste(modo string) {
 		if err != nil || syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB) != nil {
 			os.Exit(5) // "o daemon já está rodando"
 		}
+		_ = f.Truncate(0)
+		_, _ = f.Seek(0, 0)
+		_, _ = fmt.Fprintf(f, "%d\n", os.Getpid())
+		_ = f.Sync()
 		defer runtime.KeepAlive(f)
 	}
 	fim := make(chan os.Signal, 1)
 	signal.Notify(fim, syscall.SIGTERM)
+	if modo == "sem-socket" {
+		select {
+		case <-fim:
+		case <-time.After(20 * time.Second):
+		}
+		return
+	}
+	if modo == "sem-socket-sai" {
+		time.Sleep(250 * time.Millisecond)
+		return
+	}
 	versao := buildinfo.V()
 	if modo == "outra" || modo == "lento" {
 		versao = "v0.0.1"
@@ -267,5 +283,73 @@ func TestTrava(t *testing.T) {
 	}
 	if !lockHeld() {
 		t.Fatal("travado e não viu")
+	}
+}
+
+func TestStopDaemonSemSocket(t *testing.T) {
+	preparar(t)
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(exe, "daemon")
+	cmd.Env = append(os.Environ(), "ZAPTERM_TEST_DAEMON=sem-socket")
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	saiu := make(chan error, 1)
+	go func() { saiu <- cmd.Wait() }()
+	t.Cleanup(func() { _ = cmd.Process.Kill(); <-saiu })
+
+	// Aguarda o processo adquirir o lock.
+	for range 100 {
+		if pid, held := lockHolderPID(); held && pid == cmd.Process.Pid {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if pid, held := lockHolderPID(); !held || pid != cmd.Process.Pid {
+		t.Fatalf("lockHolderPID = (%d, %v), esperado (%d, true)", pid, held, cmd.Process.Pid)
+	}
+	if err := Stop(); err != nil {
+		t.Fatalf("Stop sem socket falhou: %v", err)
+	}
+	if lockHeld() {
+		t.Fatal("lock deveria ter sido liberado após Stop")
+	}
+}
+
+func TestStartRetryQuandoAnteriorSaiSemSocket(t *testing.T) {
+	preparar(t)
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(exe, "daemon")
+	cmd.Env = append(os.Environ(), "ZAPTERM_TEST_DAEMON=sem-socket-sai")
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	saiu := make(chan error, 1)
+	go func() { saiu <- cmd.Wait() }()
+	t.Cleanup(func() { _ = cmd.Process.Kill(); <-saiu })
+
+	for range 100 {
+		if lockHeld() {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if !lockHeld() {
+		t.Fatal("daemon anterior não adquiriu o lock a tempo")
+	}
+
+	c, err := Start()
+	if err != nil {
+		t.Fatalf("Start deveria fazer retry e subir novo daemon: %v", err)
+	}
+	defer c.Close()
+	if p := pid(t, c); p == cmd.Process.Pid {
+		t.Fatal("conectou no processo errado")
 	}
 }
