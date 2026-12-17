@@ -4,6 +4,8 @@ import (
 	"errors"
 	"os"
 	"os/exec"
+	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 
@@ -11,8 +13,12 @@ import (
 )
 
 // knownTerminals: o que tentar, na ordem, quando nada foi configurado. Cada
-// um já leva a classe "zapterm" (para o compositor achar a janela) e o que o
-// terminal exige antes do comando.
+// um já leva o que o terminal exige antes do comando e, se ele aceitar, a
+// classe "zapterm" (para o compositor achar a janela).
+//
+// A janela só tem a classe se o terminal a recebe ao ser aberto. O `zapterm`
+// rodado num terminal já aberto fica com a classe desse terminal, porque no
+// Wayland só o próprio terminal define o app_id.
 var knownTerminals = [][]string{
 	{"kitty", "--class", "zapterm"},
 	{"foot", "-a", "zapterm"},
@@ -27,6 +33,47 @@ var knownTerminals = [][]string{
 	{"xterm", "-class", "zapterm", "-e"},
 }
 
+// appClass diz como passar a classe "zapterm" a cada terminal conhecido:
+// o que acrescentar e as opções que mostram que o comando já define uma.
+var appClass = map[string]struct{ add, set []string }{
+	"kitty":          {[]string{"--class", "zapterm"}, []string{"--class"}},
+	"foot":           {[]string{"-a", "zapterm"}, []string{"-a", "--app-id"}},
+	"alacritty":      {[]string{"--class", "zapterm"}, []string{"--class"}},
+	"ghostty":        {[]string{"--class=zapterm"}, []string{"--class"}},
+	"wezterm":        {[]string{"--class", "zapterm"}, []string{"--class"}}, // só depois do start
+	"gnome-terminal": {[]string{"--class=zapterm"}, []string{"--class"}},
+	"xterm":          {[]string{"-class", "zapterm"}, []string{"-class"}},
+}
+
+// withAppClass devolve uma cópia de argv com a classe "zapterm", se o
+// terminal for conhecido e o comando ainda não definir uma.
+func withAppClass(argv []string) []string {
+	out := append([]string(nil), argv...)
+	if len(out) == 0 {
+		return out
+	}
+	name := filepath.Base(out[0])
+	class, ok := appClass[name]
+	if !ok {
+		return out
+	}
+	for _, arg := range out[1:] {
+		for _, opt := range class.set {
+			if arg == opt || strings.HasPrefix(arg, opt+"=") {
+				return out
+			}
+		}
+	}
+	at := 1
+	if name == "wezterm" {
+		if len(out) < 2 || out[1] != "start" {
+			return out
+		}
+		at = 2
+	}
+	return slices.Insert(out, at, class.add...)
+}
+
 // Origem do terminal escolhido, para o doctor dizer de onde veio.
 const (
 	TermConfig = "[interface] terminal"
@@ -35,16 +82,31 @@ const (
 )
 
 // pickTerminal devolve o comando do terminal (sem o zapterm no fim) e de
-// onde veio: 1. [interface] terminal do config; 2. $TERMINAL -e; 3. o
-// primeiro instalado de knownTerminals. lookPath é parâmetro para o teste não
-// depender do que está instalado.
+// onde veio: 1. [interface] terminal do config; 2. $TERMINAL; 3. o primeiro
+// instalado de knownTerminals. Nos dois primeiros a classe entra por
+// withAppClass. lookPath é parâmetro para o teste não depender do que está
+// instalado.
 func pickTerminal(cfg []string, termEnv string, lookPath func(string) (string, error)) (argv []string, source string, err error) {
 	found := func(name string) bool { _, e := lookPath(name); return e == nil }
 	if len(cfg) > 0 && found(cfg[0]) {
-		return append([]string(nil), cfg...), TermConfig, nil
+		return withAppClass(cfg), TermConfig, nil
 	}
 	if f := strings.Fields(termEnv); len(f) > 0 && found(f[0]) {
-		return append(f, "-e"), TermEnv, nil
+		// Só o nome de um terminal conhecido: usa a forma da tabela, que já
+		// sabe o que ele exige antes do comando.
+		if len(f) == 1 {
+			name := filepath.Base(f[0])
+			if _, ok := appClass[name]; ok {
+				for _, t := range knownTerminals {
+					if t[0] == name {
+						argv = append([]string(nil), t...)
+						argv[0] = f[0]
+						return argv, TermEnv, nil
+					}
+				}
+			}
+		}
+		return append(withAppClass(f), "-e"), TermEnv, nil
 	}
 	for _, t := range knownTerminals {
 		if found(t[0]) {

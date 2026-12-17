@@ -153,6 +153,10 @@ nem de nada instalado só para abrir. O resto da tabela é o que liga cada
 recurso; `zapterm doctor` confere o que o seu sistema tem e diz o pacote do
 que falta no Arch, no Debian/Ubuntu e no Fedora.
 
+A janela tem a classe "zapterm" quando vem do `zapterm launch`, do atalho do
+menu ou do clique na notificação, não de um `zapterm` digitado num terminal já
+aberto. O título é sempre "zapterm" ou "zapterm (N)" e serve para regras por título.
+
 ## Instalação
 
 **Ubuntu, Linux Mint, Debian** (sem digitar comando nenhum):

@@ -36,9 +36,11 @@
 # Som a cada notificação (arquivo .oga/.wav/.ogg, tocado pelo pw-play).
 # notify_sound = "/usr/share/sounds/freedesktop/stereo/message-new-instant.oga"
 # Terminal que abre ao clicar na notificação ou no widget da barra (o zapterm
-# vai no fim do comando). Vazio: $TERMINAL (com -e) e, sem ele, o primeiro
+# vai no fim do comando). Vazio: $TERMINAL e, sem ele, o primeiro
 # instalado entre kitty, foot, alacritty, wezterm, ghostty, gnome-terminal,
-# x-terminal-emulator e xterm (só o kitty mostra fotos e figurinhas).
+# x-terminal-emulator e xterm (só o kitty mostra fotos e figurinhas). A classe
+# "zapterm" entra sozinha nos terminais conhecidos, a não ser que o comando já
+# defina uma.
 # terminal = ["kitty", "--class", "zapterm"]
 
 [colors]
