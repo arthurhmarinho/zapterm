@@ -36,3 +36,13 @@ jobs:
         with:
           go-version: stable
       - run: go test -race ./internal/wa ./internal/ipc ./internal/store ./internal/outbox ./internal/daemonctl ./internal/tui ./internal/voice
+
+  install:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: stable
+      - run: sudo apt-get install -y -qq desktop-file-utils
+      - run: sh scripts/test-install.sh

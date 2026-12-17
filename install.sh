@@ -1,6 +1,7 @@
 #!/bin/sh
 # Instala (ou atualiza) o zapterm: baixa o binário da última versão publicada
-# no GitHub, confere o sha256 e põe em ~/.local/bin.
+# no GitHub, confere o sha256 e põe em ~/.local/bin. Também instala o atalho
+# do menu e o ícone em $XDG_DATA_HOME (padrão: ~/.local/share).
 #
 #   curl -fsSL https://raw.githubusercontent.com/arthurhmarinho/zapterm/main/install.sh | sh
 #
@@ -61,6 +62,49 @@ mkdir -p "$bin_dir"
 install -m 0755 "$tmp/zapterm" "$bin_dir/.zapterm.new.$$"
 mv -f "$bin_dir/.zapterm.new.$$" "$bin_dir/zapterm"
 printf 'instalado: %s (%s)\n' "$bin_dir/zapterm" "$tag"
+
+# Atalho do menu e ícone. O Exec leva o caminho do binário, porque o menu não
+# lê o PATH do shell.
+data_dir="${XDG_DATA_HOME:-$HOME/.local/share}"
+exe="$bin_dir/zapterm"
+
+# Instala ao lado e troca por rename, como o binário.
+instala_dado() {
+	mkdir -p "$2"
+	install -m 0644 "$1" "$2/.$3.new.$$"
+	mv -f "$2/.$3.new.$$" "$2/$3"
+}
+
+atalho() {
+	nl='
+'
+	case "$exe" in
+	*'"'* | *'`'* | *'$'* | *\\* | *%* | *"$nl"*)
+		printf 'aviso: o caminho %s tem caractere que o .desktop não aceita; atalho do menu não instalado\n' "$exe"
+		return 0
+		;;
+	esac
+	# Versões antigas não trazem esses arquivos.
+	tar -xzf "$tmp/$file" -C "$tmp" zapterm.desktop zapterm.svg 2>/dev/null || return 0
+	ZT_EXE="$exe" awk '
+		/^\[/ { grupo = $0 }
+		grupo == "[Desktop Entry]" && /^TryExec=/ { next }
+		grupo == "[Desktop Entry]" && /^Exec=/ {
+			print "TryExec=" ENVIRON["ZT_EXE"]
+			print "Exec=\"" ENVIRON["ZT_EXE"] "\" launch"
+			next
+		}
+		{ print }' "$tmp/zapterm.desktop" >"$tmp/zapterm.desktop.novo"
+	if ! grep -q '^Exec="' "$tmp/zapterm.desktop.novo"; then
+		printf 'aviso: o zapterm.desktop de %s não tem Exec; atalho do menu não instalado\n' "$file"
+		return 0
+	fi
+	instala_dado "$tmp/zapterm.desktop.novo" "$data_dir/applications" zapterm.desktop
+	instala_dado "$tmp/zapterm.svg" "$data_dir/icons/hicolor/scalable/apps" zapterm.svg
+	command -v update-desktop-database >/dev/null 2>&1 && update-desktop-database -q "$data_dir/applications" 2>/dev/null || true
+	printf 'atalho no menu: %s\n' "$data_dir/applications/zapterm.desktop"
+}
+atalho
 
 case ":$PATH:" in
 *":$bin_dir:"*) zapterm="zapterm" ;;

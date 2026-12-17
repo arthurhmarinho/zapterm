@@ -179,7 +179,9 @@ você baixar nada de novo. Pelo terminal dá o mesmo:
 `install.sh` abaixo.
 
 **Qualquer distro** (baixa o binário da última versão, confere o sha256 e
-instala em `~/.local/bin`; `ZAPTERM_BIN=/outra/pasta` muda o destino):
+instala em `~/.local/bin`; `ZAPTERM_BIN=/outra/pasta` muda o destino). O
+`install.sh` também põe o atalho do menu e o ícone em `~/.local/share` (ou
+`$XDG_DATA_HOME`):
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/arthurhmarinho/zapterm/main/install.sh | sh
@@ -223,6 +225,10 @@ próxima vez que você abrir o zapterm (o `install.sh` já o reinicia na hora;
 ou rode `zapterm restart`). Uma TUI que estava aberta durante a atualização
 avisa para ser fechada e aberta de novo. `zapterm version` mostra a versão
 em uso.
+
+Para remover o que o `install.sh` instalou, apague `~/.local/bin/zapterm`,
+`~/.local/share/applications/zapterm.desktop` e
+`~/.local/share/icons/hicolor/scalable/apps/zapterm.svg`.
 
 ## Primeiro uso
 
