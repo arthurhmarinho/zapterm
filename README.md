@@ -18,103 +18,115 @@ teclado, com o visual do WhatsApp Web e as cores do seu tema.
 > Com uso pessoal normal o risco é baixo, mas não é zero. Não use para
 > mandar mensagem em massa nem para automação.
 
+> **Versão:** este README descreve a `main`. A última versão publicada
+> (v0.1.1) ainda não tem: chamadas de voz, a seção Status, o botão de gravar
+> áudio, mensagens não enviadas guardadas (tentar de novo, editar,
+> descartar), contatos da agenda na busca, rascunhos que ficam e notificação
+> de reação. Para ter tudo já:
+> `go install github.com/arthurhmarinho/zapterm/cmd/zapterm@main`.
+
+## Instalação rápida
+
+- **Ubuntu, Mint, Debian:** baixe o `.deb` em
+  [Releases](https://github.com/arthurhmarinho/zapterm/releases) e dê dois cliques.
+- **Qualquer distro:**
+  `curl -fsSL https://raw.githubusercontent.com/arthurhmarinho/zapterm/main/install.sh | sh`
+- **Pelo Go:** `go install github.com/arthurhmarinho/zapterm/cmd/zapterm@latest`
+
+Depois, rode `zapterm` (veja [Primeiro uso](#primeiro-uso)). Os detalhes estão
+em [Instalação](#instalação).
+
 ## O que ele faz
 
-- **Conversas:** lista com fotos de perfil (inclusive de canais, trocadas na
-  hora em que a pessoa troca), fixados, não lidas, filtros
-  (Tudo · Não lidas · Grupos · Canais · ☰ as listas do celular, como
-  Favoritas), arquivadas e busca, inclusive no
-  texto das mensagens (sem diferenciar acento e maiúscula), pulando para a
-  mensagem achada. Filtros na busca: `tipo:pdf`, `tipo:foto`, `tipo:link`,
-  `tipo:enquete`…, `data:12/10`, `data:ontem`, `antes:1/10`, `depois:1/9`
-  (juntos ou com texto: `contrato tipo:pdf depois:1/9`).
-- **Mensagens:** responder com citação, reagir (❤️ 👍 😂 😮 😢 🙏),
-  copiar, editar, apagar para todos e encaminhar; formatação do WhatsApp
-  (*negrito*, _itálico_, ~riscado~, `código`) e links clicáveis;
-  mensagens editadas e apagadas, tracinhos de entregue e lido,
-  "digitando…", online e visto por último.
-- **Grupos:** marcar alguém com `@` (lista de participantes enquanto você
-  digita) e ver as menções em destaque; menção a você notifica mesmo em
-  grupo silenciado.
-  Quem entra, sai, vira admin ou muda o grupo aparece numa linha discreta
-  (não conta como não lida nem notifica). Em grupo só de admins a caixa de
-  escrita fica bloqueada e diz por quê.
-- **Rascunhos:** o texto que ficou em cada conversa continua lá quando você
-  fecha e abre de novo (`~/.local/share/zapterm/drafts-<número>.json`, só seu
-  usuário lê); some ao enviar e ao desconectar.
-- **Reações:** "Fulano reagiu ❤️ à sua mensagem" notifica, respeitando
-  silenciado, arquivado, conversa em foco e `notify_preview`.
-- **Nada some calado:** mensagens de empresa (botões, listas, produtos,
-  pedidos), convites de grupo (`ctrl+o` entra), pagamentos e outros tipos
-  aparecem como texto ou marcador; o que ainda não deu para decifrar fica como
-  "aguardando esta mensagem" até chegar.
-- **Organizar:** fixar, arquivar, silenciar e marcar como lida pelo
-  próprio zapterm (sincroniza com o celular); a busca (`ctrl+p`) também acha
-  os contatos da agenda sem conversa; nova conversa digitando um
-  número na busca.
-- **Mídia no terminal:** fotos, figurinhas (inclusive animadas) e
-  miniaturas de vídeo dentro do balão, pelo protocolo gráfico do kitty.
-  Foto abre em tela cheia; vídeo e PDF abrem no seu player e leitor.
-- **Enviar:** texto, print colado com `ctrl+v`, qualquer arquivo pelo
-  seletor nativo (foto, vídeo, áudio, documento), suas figurinhas
-  favoritas do celular e mensagem de voz gravada no microfone.
-- **Notificações** com a foto do contato, respeitando chats silenciados e
-  arquivados e sem avisar do chat que você está vendo. Clicar abre o chat
-  no zapterm (ou abre o zapterm, se estiver fechado); servidores com
-  resposta embutida (Noctalia, Plasma) deixam responder pela própria
-  notificação.
-- **Barra do Noctalia:** widget com o número de conversas não lidas, que
-  abre o zapterm no clique ([instruções](noctalia/zapterm/README.md)).
-  Fora do Noctalia, `zapterm unread --json` dá o mesmo resumo para outras
-  barras.
-- **Comunidades:** os grupos aparecem como "Comunidade › Grupo" (o de
-  avisos como "› Avisos") e ficam juntos no filtro Grupos; `alt+o` no
-  perfil lista os grupos da comunidade.
-- **Perfil** (clique no cabeçalho ou `alt+i`): foto grande, número e
-  recado do contato, ou descrição e participantes do grupo.
-- **Participantes** (perfil do grupo): `↓` escolhe, `enter` abre conversar
-  e, se você é admin, tornar/tirar admin e remover; `alt+c` abre o link de
-  convite: copiar, mostrar o QR, redefinir (admin).
-- **Criar grupo** (`alt+y` → Novo grupo): `enter` marca as pessoas na
-  busca, `alt+enter` pede o nome. **Administrar** (`alt+e` no perfil do
-  grupo): nome, descrição, foto, adicionar pelo telefone, só admins mandam
-  mensagens / mudam os dados / adicionam, aprovar quem entra pelo link e
-  os pedidos pendentes.
-- **Link `chat.whatsapp.com`** recebido: `ctrl+o` mostra o grupo (nome,
-  participantes) e oferece entrar.
-- **Admin** apaga para todos a mensagem de um membro (`alt+d`).
-- **Mídia, links e docs** (`enter` no perfil): abas Fotos, Vídeos, Docs,
-  Links e Áudios, separadas por mês; `ctrl+g` mostra o item na conversa.
-  Mídia antiga sem prévia é pedida de novo ao seu celular.
-- **Eu** (`alt+y` ou clique na sua foto no topo): uma tela com a sua foto,
-  nome, número e recado e as opções: trocar nome, recado e foto (ou tirar a foto), privacidade da
-  conta (visto por último, online, foto, status, confirmação de leitura, quem
-  te põe em grupos, chamadas de desconhecidos), novo grupo, novo canal,
-  explorar canais e **Desconectar**. Desconectar tira este computador de
-  *Aparelhos conectados* no celular e volta para a tela de login; as
-  mensagens e mídias guardadas aqui ficam. Se for o celular que desconecta o
-  zapterm, a tela de login avisa.
-- **Transcrição de áudio** (opcional, no seu computador): com o
-  [whisper.cpp](https://github.com/ggerganov/whisper.cpp) instalado e um
-  modelo `ggml-*.bin` em `~/.local/share/zapterm/whisper/`, o menu da
-  mensagem de áudio ganha "Transcrever" e o texto fica embaixo do áudio.
-  Nada sai da sua máquina (`[transcription]` no config).
-- **Canais:** `alt+y` → Explorar canais mostra os recomendados (filtra
-  enquanto digita; colar um link `whatsapp.com/channel/…` + `enter` acha
-  aquele canal) e segue; `alt+y` → Novo canal cria um seu. O diretório
-  usa uma API interna do WhatsApp e pode parar de funcionar.
-- **Status** (`alt+r`, ou clique em "Conversas · Status ●N" no topo): seção
-  própria, com o seu, os recentes, os vistos e os silenciados no celular;
-  `↑/↓` troca de pessoa, `←/→` de status (ou clique nos lados do painel),
-  `r` responde no privado citando o status. `n` publica um texto e `f` uma
-  foto ou vídeo MP4 com legenda; antes de publicar o zapterm mostra quem vai
-  ver e pede confirmação. No seu, `👁 N` conta quem viu (`v` lista) e `alt+d`
-  apaga. O "visto" respeita `read_receipts` do config.
-- **Chamadas de voz** (experimental, desligado por padrão): com
-  `answer = true` em `[calls]` no config e `zapterm restart`, dá para
+### Conversas e busca
+
+- Lista com fotos de perfil (inclusive de canais, atualizadas na hora), fixados
+  e não lidas.
+- Filtros `alt+1…6`: Tudo, Não lidas, Grupos, Canais, ★ favoritas e ☰ listas do
+  celular. Há também as arquivadas.
+- Busca por nome e pelo texto das mensagens, sem diferenciar acento e
+  maiúscula. Ela pula para a mensagem achada.
+- Filtros na busca: `tipo:pdf`, `tipo:foto`, `tipo:link`, `tipo:enquete`…,
+  `data:12/10`, `data:hoje`, `data:ontem`, `antes:1/10`, `depois:1/9`. Valem
+  juntos ou com texto: `contrato tipo:pdf depois:1/9`.
+- A busca também acha contatos da agenda sem conversa. Digitar um número abre
+  uma conversa nova.
+- Fixar, arquivar, silenciar e marcar como lida, sincronizado com o celular.
+- **Eu** (`alt+y`): foto, nome, recado, novo grupo ou canal e privacidade da
+  conta (visto por último, online, foto, status, confirmação de leitura, quem te
+  põe em grupos, chamadas de desconhecidos).
+- **Desconectar** (em Eu) tira este computador de *Aparelhos conectados* e volta
+  ao login. As mensagens guardadas aqui ficam.
+
+### Mensagens
+
+- Responder com citação, reagir (❤️ 👍 😂 😮 😢 🙏 ou qualquer emoji), copiar,
+  editar, apagar para todos e encaminhar.
+- Formatação do WhatsApp (*negrito*, _itálico_, ~riscado~, `código`) e links
+  clicáveis.
+- Mensagens editadas e apagadas, tracinhos de entregue e lido, "digitando…",
+  online e visto por último.
+- Rascunhos: o texto continua em cada conversa quando você fecha e abre de novo
+  (`~/.local/share/zapterm/drafts-<número>.json`, só seu usuário lê). Some ao
+  enviar e ao desconectar.
+- O que não saiu fica guardado: dá para tentar de novo, editar ou descartar.
+- Nada some calado: botões, listas, produtos, pedidos, convites de grupo,
+  pagamentos e outros tipos aparecem como texto ou marcador. O que ainda não
+  deu para decifrar fica como "aguardando esta mensagem".
+
+### Mídia e envio
+
+- Fotos, figurinhas (inclusive animadas) e miniaturas de vídeo dentro do balão,
+  pelo protocolo gráfico do kitty.
+- Foto abre em tela cheia. Vídeo e PDF abrem no seu player e leitor.
+- Envio de texto, print colado, qualquer arquivo pelo seletor nativo, suas
+  figurinhas favoritas do celular e mensagem de voz gravada no microfone.
+- Central de mídia (`alt+g`): fotos, vídeos, docs, links e áudios de todas as
+  conversas, separados por mês. Mídia antiga sem prévia é pedida ao celular.
+
+### Grupos, comunidades e canais
+
+- Marcar com `@` (ou `@todos`) e ver as menções em destaque. Menção a você
+  notifica mesmo em grupo silenciado.
+- Quem entra, sai, vira admin ou muda o grupo aparece numa linha discreta. Em
+  grupo só de admins, a caixa de escrita fica bloqueada e diz por quê.
+- Perfil do contato ou grupo (clique no cabeçalho): foto grande, número e
+  recado, ou descrição e participantes, mais a mídia da conversa.
+- Criar grupo (Eu → Novo grupo) e administrar: nome, descrição, foto,
+  participantes, permissões e pedidos de entrada.
+- Admin torna e tira admin, remove participantes e cuida do link de convite
+  (copiar, mostrar o QR, redefinir).
+- Link `chat.whatsapp.com` recebido mostra o grupo e oferece entrar.
+- Admin apaga para todos a mensagem de um membro.
+- Comunidades: os grupos aparecem como "Comunidade › Grupo" e ficam juntos no
+  filtro Grupos.
+- Canais: explorar os recomendados, seguir, abrir por link e criar o seu (em
+  Eu). O diretório usa uma API interna do WhatsApp e pode parar de funcionar.
+
+### Status, chamadas e transcrição
+
+- **Status** (`alt+r`): o seu, os recentes, os vistos e os silenciados. Dá para
+  responder, publicar texto, foto ou vídeo MP4 (antes mostra quem vai ver),
+  ver quem viu o seu e apagar. O "visto" respeita `read_receipts`.
+- **Chamadas de voz** (experimental, desligado por padrão):
   [ligar e atender pelo computador](#chamadas-de-voz-experimental).
-- **Central de mídia** (`alt+g`): as mesmas abas com tudo de todas as
-  conversas, dizendo de onde é cada item; `ctrl+g` abre a conversa nele.
+- **Transcrição de áudio** (opcional): com o
+  [whisper.cpp](https://github.com/ggerganov/whisper.cpp) e um modelo
+  `ggml-*.bin` em `~/.local/share/zapterm/whisper/`, o menu do áudio ganha
+  "Transcrever". Nada sai da sua máquina.
+
+### Integração com o desktop
+
+- Notificações com a foto do contato, inclusive de reação. Respeitam chats
+  silenciados e arquivados e não avisam do chat que você está vendo.
+- A notificação de reação também respeita `notify_preview`.
+- Clicar na notificação abre o chat (e o zapterm, se estiver fechado). Servidores com resposta embutida
+  (Noctalia, Plasma) deixam responder por ela.
+- Widget da [barra do Noctalia](noctalia/zapterm/README.md) com o número de
+  conversas não lidas.
+- Em outras barras, `zapterm unread --json` dá o mesmo resumo.
+- Janela com classe e título próprios, para regras do compositor (veja
+  [Requisitos](#requisitos)).
 
 ## Como funciona
 
@@ -137,10 +149,11 @@ chat marca as mensagens como lidas, como no app.
 
 ## Requisitos
 
-Feito e testado no Linux (Wayland, Sway), no terminal **kitty**. No X11
-(Cinnamon, GNOME, KDE…) ele também funciona: copiar e colar usam o `xclip`,
-e a janela vem do terminal que o sistema tiver. Os pacotes `.deb`, `.rpm` e
-do Arch já recomendam tudo o que está abaixo, inclusive o kitty e o xclip.
+Feito e testado no Linux, em Wayland (Sway e Hyprland), no terminal **kitty**.
+No X11 (Cinnamon, GNOME, KDE…) ele também funciona: copiar e colar usam o
+`xclip`, e a janela vem do terminal que o sistema tiver. Os pacotes `.deb`,
+`.rpm` e do Arch já recomendam tudo o que está abaixo, inclusive o kitty e o
+xclip.
 
 | Para | Precisa de |
 |---|---|
@@ -160,7 +173,8 @@ que falta no Arch, no Debian/Ubuntu e no Fedora.
 
 A janela tem a classe "zapterm" quando vem do `zapterm launch`, do atalho do
 menu ou do clique na notificação, não de um `zapterm` digitado num terminal já
-aberto. O título é sempre "zapterm" ou "zapterm (N)" e serve para regras por título.
+aberto. O título é sempre "zapterm" ou "zapterm (N)" e serve para regras por
+título.
 
 ## Instalação
 
@@ -184,8 +198,8 @@ você baixar nada de novo. Pelo terminal dá o mesmo:
 `sudo dnf install ./zapterm*.rpm`. Para atualizar, baixe o novo (ou use o
 `install.sh` abaixo).
 
-**Arch**: `yay -S zapterm-bin` (quando o pacote estiver no AUR) ou o
-`install.sh` abaixo.
+**Arch**: baixe o `.pkg.tar.zst` em Releases e rode
+`sudo pacman -U ./zapterm*.pkg.tar.zst` (ou use o `install.sh` abaixo).
 
 **Qualquer distro** (baixa o binário da última versão, confere o sha256 e
 instala em `~/.local/bin`; `ZAPTERM_BIN=/outra/pasta` muda o destino). O
@@ -226,8 +240,8 @@ sistema.
 - **.deb:** pelo Gerenciador de Atualizações (ou `sudo apt update && sudo apt
   upgrade`). Se você removeu o repositório do zapterm do apt, baixe o `.deb`
   novo e instale por cima.
-- **Os outros métodos:** repita o que você usou (`yay -Syu`, o `curl … | sh`,
-  o pacote novo ou o `go install`).
+- **Os outros métodos:** repita o que você usou (o `curl … | sh`, o pacote
+  novo com `dnf` ou `pacman`, ou o `go install`).
 
 O daemon que estava rodando é trocado pelo da versão nova sozinho, na
 próxima vez que você abrir o zapterm (o `install.sh` já o reinicia na hora;
@@ -235,9 +249,23 @@ ou rode `zapterm restart`). Uma TUI que estava aberta durante a atualização
 avisa para ser fechada e aberta de novo. `zapterm version` mostra a versão
 em uso.
 
-Para remover o que o `install.sh` instalou, apague `~/.local/bin/zapterm`,
-`~/.local/share/applications/zapterm.desktop` e
-`~/.local/share/icons/hicolor/scalable/apps/zapterm.svg`.
+### Desinstalar
+
+Antes, se quiser tirar o computador dos aparelhos conectados, use Eu
+(`alt+y`) → **Desconectar**. Depois, rode `zapterm stop`.
+
+- **.deb:** `sudo apt remove zapterm`. Com `sudo apt purge zapterm`, o
+  repositório do apt sai junto.
+- **rpm:** `sudo dnf remove zapterm`.
+- **Arch:** `sudo pacman -R zapterm`.
+- **install.sh:** apague `~/.local/bin/zapterm`,
+  `~/.local/share/applications/zapterm.desktop` e
+  `~/.local/share/icons/hicolor/scalable/apps/zapterm.svg`.
+- **go install:** apague `~/go/bin/zapterm` (ou o do `GOBIN`).
+
+Os seus dados ficam em `~/.local/share/zapterm/` (sessão e conversas),
+`~/.cache/zapterm/` e `~/.config/zapterm/`. Apague essas pastas para não
+deixar nada.
 
 ## Primeiro uso
 
@@ -263,16 +291,6 @@ Trocar de conta não mistura as conversas: ao parear um número diferente do
 anterior, o banco antigo vira `~/.local/share/zapterm/zapterm-<número>.db` e
 o zapterm começa vazio.
 
-Para o daemon subir junto com o Sway (e as notificações chegarem sem
-abrir a TUI), no `~/.config/sway/config`:
-
-```
-exec zapterm daemon
-```
-
-O Sway não lê o PATH do shell: se ele não achar o `zapterm`, troque pelo
-caminho completo que `command -v zapterm` mostra.
-
 Para ver sem conta nenhuma, com conversas inventadas:
 
 ```sh
@@ -280,56 +298,122 @@ zapterm demo          # a TUI inteira, com dados inventados
 zapterm demo --login  # começando pela tela de login (QR de mentira)
 ```
 
+### Subir o daemon com a sessão
+
+Assim as notificações chegam sem abrir a TUI.
+
+**Sway**, em `~/.config/sway/config`:
+
+```
+exec zapterm daemon
+```
+
+**Hyprland**, em `hyprland.conf`:
+
+```
+exec-once = zapterm daemon
+```
+
+**Hyprland com config em Lua:**
+
+```lua
+hl.on("hyprland.start", function() hl.exec_cmd("zapterm daemon") end)
+```
+
+**GNOME, KDE, Cinnamon e outros:** crie
+`~/.config/autostart/zapterm-daemon.desktop` com:
+
+```ini
+[Desktop Entry]
+Type=Application
+Name=zapterm (daemon)
+Exec=zapterm daemon
+NoDisplay=true
+```
+
+A sessão pode não ler o PATH do seu shell. Se ela não achar o `zapterm`, use o
+caminho completo que `command -v zapterm` mostra.
+
 ## Atalhos
 
 O campo de escrita fica sempre ativo, como no Claude Code: é só digitar.
-O mouse também funciona (clique, botão direito para o menu da mensagem ou do chat, roda).
+O mouse também funciona (clique, botão direito para o menu da mensagem ou do
+chat, roda, `shift`+clique abre link). `F1` (ou `alt+h`) mostra todos os
+atalhos. Eles podem ser trocados no [config](#configuração).
+
+### Navegar
 
 | Tecla | Faz |
 |---|---|
 | `↑` `↓` | chats na lista, ou mensagens na conversa |
 | `tab` | troca entre lista e conversa |
-| `enter` | envia (com o campo vazio na lista, abre o chat) |
-| `shift+enter` | nova linha |
-| `ctrl+p` | pesquisar conversa (ou digite um número para conversa nova) |
-| `ctrl+f` | procurar nesta conversa: enter/↑ vai ao mais antigo, ↓ ao mais novo |
-| `alt+g` | central de mídia: fotos, vídeos, docs, links e áudios de todas as conversas |
+| `pgup` `pgdn` | rolar a conversa |
+| `ctrl+p` | pesquisar conversa, contato da agenda ou texto (ou digite um número para conversa nova) |
+| `tipo:` `data:` | filtros da busca: `tipo:pdf`, `tipo:foto`, `data:12/10`, `data:hoje`, `antes:`, `depois:` |
+| `ctrl+f` | procurar nesta conversa: `enter`/`↑` vai ao mais antigo, `↓` ao mais novo |
 | `alt+↑` / `alt+↓` | abre a conversa de cima / de baixo na lista |
-| `alt+n` | abre a próxima conversa com mensagens não lidas |
-| `alt+1`…`alt+5`, `alt+a` | filtros (Tudo, Não lidas, Grupos, Canais, ★ favoritas) e arquivadas |
-| `alt+6` | ☰ listas do celular (Favoritas e as suas): escolhe qual filtrar; o menu do chat põe e tira a conversa delas |
-| `ctrl+r` | responder a mensagem selecionada |
+| `alt+n` | abre a próxima conversa com não lidas |
+| `alt+1`…`alt+6` | filtros: Tudo, Não lidas, Grupos, Canais, ★ favoritas, ☰ listas do celular |
+| `alt+a` | arquivadas |
+| `alt+g` | central de mídia; `ctrl+g` mostra o item na conversa |
+| `alt+r` | seção Status (ou clique no título): `↑`/`↓` pessoa, `←`/`→` status, `r` responde, `n` texto, `f` foto ou vídeo |
+| `v` / `alt+d` | no seu status: quem viu / apagar para todos |
+| `alt+i` | perfil do contato ou grupo (ou clique no cabeçalho) |
+| `alt+e` no perfil | administrar o grupo: nome, descrição, foto, adicionar, permissões, pedidos |
+| `alt+o` / `alt+c` no perfil do grupo | grupos da comunidade / link de convite |
+| `↓` `enter` no perfil do grupo | escolhe um participante e abre as ações |
+| `enter` / `alt+enter` no Novo grupo | marca uma pessoa / pede o nome do grupo |
+| `alt+y` | Eu: foto, nome, recado, privacidade, novo grupo ou canal, desconectar (ou clique na sua foto no topo) |
+| `alt+m` | menu do chat: fixar, arquivar, silenciar, marcar como (não) lida, temporárias, bloquear, sair do grupo, limpar, apagar e listas do celular (ou botão direito) |
+| `alt+l` / `alt+b` / `alt+u` | chamada: atender / recusar ou desligar / mudo |
+| `alt+t` | ligar para a pessoa (duas vezes confirma; `[calls]` no config) |
+| `esc` | cancela o que estiver aberto |
+| `ctrl+c` | limpa o campo; vazio, duas vezes, sai |
+| `F1` `alt+h` | todos os atalhos |
+
+### Mensagens
+
+Valem para a mensagem selecionada.
+
+| Tecla | Faz |
+|---|---|
+| `ctrl+r` | responder |
 | `ctrl+e` | reagir: 1–6 as rápidas, ou digite o nome de qualquer emoji (`fogo` → 🔥) |
-| `ctrl+↑` | editar a sua última mensagem |
-| `:nome` | emoji pelo nome no campo: `:kkk` → 😂, `:cora` → ❤️ (português ou inglês) |
 | `ctrl+o` | abrir foto, vídeo, documento, link, ou tocar áudio; na enquete vota, no evento responde Vou / Talvez / Não vou |
 | `alt+c` `alt+e` | copiar / editar (sua, até 15 min) |
-| `@` em grupo | marca alguém (autocompleta); `@todos` marca todo mundo (em grupo com mais de 32, só admin) |
+| `ctrl+↑` | editar a sua última mensagem |
 | `alt+.` | menu da mensagem: responder, responder em privado, reagir, abrir, copiar, editar, encaminhar, apagar (ou botão direito) |
-| `alt+d` | apagar: pergunta se é para você ou para todos; `alt+z` desfaz o "para mim" por 5 s |
+| `alt+d` | apagar: para você ou para todos; `alt+z` desfaz o "para mim" por 5 s |
 | `alt+w` | encaminhar: na busca, `enter` marca até 5 conversas e `alt+w` envia |
-| `shift+↑` / `shift+↓` | seleciona várias mensagens; aí `alt+c` copia todas, `alt+w` encaminha, `alt+d` apaga para você |
-| `alt+p` | pula para a mensagem fixada (alterna se houver mais de uma); fixar e desafixar ficam no menu da mensagem |
-| `alt+s` | favoritar / desfavoritar a mensagem (sincroniza com o celular); o filtro **★** (`alt+5`) lista as favoritas |
-| `alt+m` | menu do chat: fixar, arquivar, silenciar, marcar como (não) lida, mensagens temporárias, bloquear, sair do grupo, limpar (guarda as favoritas) e apagar conversa (ou botão direito) |
-| `alt+i` | perfil do contato ou grupo (ou clique no cabeçalho) |
-| `alt+r` | seção Status: ver, responder (`r`), publicar texto (`n`) ou foto/vídeo (`f`) |
-| `alt+y` | Eu: sua foto (ver, trocar, tirar), nome, recado, privacidade, novo grupo/canal e desconectar (ou clique na sua foto no topo) |
-| `@` | marcar alguém num grupo |
-| `ctrl+v` | colar print para enviar |
-| `alt+f` ou o clipe | menu de anexar: foto ou vídeo, arquivo, figurinha, enquete, evento, contato |
+| `shift+↑` / `shift+↓` | seleciona várias: `alt+c` copia, `alt+w` encaminha, `alt+d` apaga para você |
+| `alt+p` | pula para a mensagem fixada; fixar e desafixar ficam no menu |
+| `alt+s` | favoritar / desfavoritar; `alt+5` lista as favoritas |
+| `enter` | com o campo vazio, numa mensagem não enviada: tenta de novo |
+| `alt+j` / `alt+k` | mensagem não enviada: volta para o campo / descarta |
+
+### Escrever e enviar
+
+| Tecla | Faz |
+|---|---|
+| `enter` | envia (com o campo vazio na lista, abre o chat) |
+| `shift+enter` | nova linha |
+| `@` em grupo | marca alguém (autocompleta); `@todos` marca todo mundo (em grupo com mais de 32, só admin) |
+| `:nome` | emoji pelo nome: `:kkk` → 😂, `:cora` → ❤️ (português ou inglês) |
+| `ctrl+v` | colar print (ou texto) |
+| `alt+f` ou o clipe | anexar: foto ou vídeo, arquivo, figurinha, enquete, evento, contato |
 | painel de envio | `alt+q` HD · `alt+t` como figurinha · `alt+o` visualização única; o seletor aceita vários arquivos, e arrastar arquivos para o kitty também anexa |
 | `/` no campo vazio | os mesmos como comandos: `/foto`, `/arquivo`, `/figurinha`, `/enquete`, `/evento`, `/contato` (`esc` manda o texto como está) |
 | `ctrl+s` | figurinhas (favoritas do celular; `tab` troca para as recentes) |
+
+### Áudio
+
+| Tecla | Faz |
+|---|---|
 | `ctrl+t` ou o microfone | gravar mensagem de voz; clicar de novo envia (`p` pausa e continua; espaço para e deixa ouvir antes de enviar) |
 | `ctrl+o` no áudio | toca / pausa (com mpv instalado; sem ele, toca do começo ao fim) |
-| `alt+v` | velocidade do áudio: 1×, 1,5×, 2× |
+| `alt+v` | velocidade: 1×, 1,5×, 2× |
 | `←` / `→` | com áudio tocando e o campo vazio, volta / avança 5 s |
 | `alt+x` | para o áudio |
-| `pgup` `pgdn` | rolar a conversa |
-| `esc` | cancela o que estiver aberto |
-| `ctrl+c` | limpa o campo; vazio, duas vezes, sai |
-| `F1` | todos os atalhos (os atalhos podem ser trocados no [config](#configuração)) |
 
 ## Configuração
 
@@ -337,23 +421,36 @@ O mouse também funciona (clique, botão direito para o menu da mensagem ou do c
 zapterm config
 ```
 
-Cria `~/.config/zapterm/config.toml` todo comentado, com os valores padrão,
-e mostra o caminho. Sem o arquivo, vale o padrão. Dá para:
+Cria `~/.config/zapterm/config.toml` todo comentado, com os valores padrão, e
+mostra o caminho. Sem o arquivo, vale o padrão.
 
-- **[privacy]**: não mandar o tracinho azul ao abrir um chat, não aparecer
-  online nem "digitando…", notificação sem o texto da mensagem, desligar
-  notificações, não buscar a prévia dos links que você envia
-  (`link_previews`: para montá-la o zapterm abre a página do seu
-  computador);
-- **[keys]**: trocar qualquer atalho (a ajuda e o rodapé acompanham);
-- **[colors]**: cores do destaque, dos balões, dos painéis (número ANSI ou
-  hex);
-- **[apps]**: programa para vídeo, PDF, imagem e links;
-- **[interface]**: imagens, ícones da Nerd Font, largura da lista;
-- **[calls]**: ligar e atender chamadas de voz pelo computador (abaixo).
+- **[privacy]**: tracinho azul (`read_receipts`), online e "digitando…"
+  (`show_online`), notificações (`notifications`), texto na notificação
+  (`notify_preview`), aviso de menção em grupo silenciado
+  (`notify_muted_mentions`) e prévia dos links que você envia (`link_previews`:
+  para montá-la, o zapterm abre a página do seu computador).
+- **[interface]**: `images`, `nerd_font`, `list_width`, `enter_sends`,
+  `notify_sound` e `terminal` (o terminal que o clique abre; a classe `zapterm`
+  entra sozinha nos terminais conhecidos).
+- **[colors]**: destaque, balões, painéis e outros (número ANSI ou hex).
+- **[apps]**: programa para vídeo, PDF, imagem e links.
+- **[keys]**: trocar atalhos (a ajuda e o rodapé acompanham).
+- **[calls]**: ligar e atender chamadas de voz ([abaixo](#chamadas-de-voz-experimental)).
+- **[transcription]**: comando, modelo e idioma do whisper.cpp.
 
-Mudanças valem ao reabrir o zapterm; as de privacidade também pedem
-reiniciar o daemon (`zapterm restart`).
+Mudanças valem ao reabrir o zapterm. As de privacidade e de chamadas também
+pedem `zapterm restart`.
+
+### Variáveis de ambiente
+
+| Variável | Efeito |
+|---|---|
+| `ZAPTERM_NERDFONT=0` | ícones viram texto |
+| `ZAPTERM_IMAGES=0` ou `=1` | desliga ou força as imagens, por cima de `[interface] images` |
+| `ZAPTERM_DATA_DIR` | troca a pasta de dados |
+| `ZAPTERM_CACHE_DIR` | troca a pasta de cache |
+| `ZAPTERM_SOCKET` | troca o socket |
+| `TERMINAL` | terminal aberto pelo clique, se o config não definir |
 
 ## Chamadas de voz (experimental)
 
@@ -393,6 +490,50 @@ tela:
 - Usa uma cópia da [meowcaller](third_party/meowcaller/VENDOR.md), que
   depende de partes internas do WhatsApp e pode parar de funcionar.
 
+## Comandos
+
+| Comando | Faz |
+|---|---|
+| `zapterm` | abre a TUI (sobe o daemon se preciso; sem sessão, mostra o login) |
+| `zapterm login` | pareia por QR code e fica rodando como daemon |
+| `zapterm login --telefone 5584…` | pareia pelo código de 8 letras |
+| `zapterm daemon` | daemon em segundo plano (sem sessão, espera o login pela TUI) |
+| `zapterm open` | traz a TUI para frente, ou abre uma |
+| `zapterm launch` | abre o zapterm numa janela de terminal (o atalho do menu usa) |
+| `zapterm stop` | encerra o daemon (as conversas ficam; a conexão cai) |
+| `zapterm restart` | reinicia o daemon (depois de mudar `[privacy]` ou atualizar) |
+| `zapterm unread [--json]` | não lidas (para barras) |
+| `zapterm config` | cria o config comentado e mostra o caminho |
+| `zapterm doctor` | confere o que o sistema tem e o que falta |
+| `zapterm version` | versão, commit e data (também `--version` e `-v`) |
+| `zapterm demo` | a TUI com conversas inventadas |
+| `zapterm demo --login` | o mesmo, começando na tela de login |
+| `zapterm help` | a ajuda dos comandos |
+
+Para depuração:
+
+```sh
+zapterm chats              # lista os chats
+zapterm msgs <jid> [n]     # últimas mensagens de um chat
+zapterm send <jid> <texto> # envia texto
+zapterm tail               # eventos ao vivo
+zapterm media <jid> <id>   # baixa a mídia de uma mensagem
+```
+
+## Problemas comuns
+
+- **Algo não funciona:** rode `zapterm doctor`. O log do daemon fica em
+  `~/.local/share/zapterm/daemon.log`.
+- **Sem notificação com a TUI fechada:**
+  [suba o daemon com a sessão](#subir-o-daemon-com-a-sessão).
+- **Fotos viram texto:** use o kitty e confira `[interface] images` e
+  `ZAPTERM_IMAGES`.
+- **Ícones viram quadrados:** instale uma Nerd Font ou use
+  `ZAPTERM_NERDFONT=0`.
+- **"o zapterm foi atualizado: feche e abra de novo":** faça isso.
+  `zapterm restart` troca o daemon.
+- **O celular desconectou o zapterm:** a tela de login avisa. Pareie de novo.
+
 ## Limitações
 
 - Sem a opção acima, o zapterm não liga nem atende chamadas de voz e vídeo
@@ -400,21 +541,13 @@ tela:
   notificação) e a conversa mostra se foi atendida, recusada ou perdida.
 - Curtir ou reagir a um status fica de fora: a reação poderia ir para a sua
   lista toda de contatos.
-- Mídia, citações e reações das mensagens que vieram no pareamento (o
-  histórico inicial) não estão disponíveis; só as que chegam depois.
+- Mídia antiga, do histórico do pareamento, pode vir sem o necessário para
+  baixar. `ctrl+o` na mensagem ou a central de mídia pedem ao celular, que
+  precisa estar online.
 - Figurinhas favoritas antigas costumam ter expirado no servidor do
   WhatsApp (o celular guarda cópia local); só as que ainda existem lá, ou
   que passaram por uma conversa, aparecem.
 - Em grupo, o tracinho azul aparece quando pelo menos uma pessoa leu.
-
-## Comandos de depuração
-
-```sh
-zapterm chats              # lista os chats
-zapterm msgs <jid> [n]     # últimas mensagens de um chat
-zapterm tail               # eventos ao vivo
-zapterm media <jid> <id>   # baixa a mídia de uma mensagem
-```
 
 ## Licença
 
