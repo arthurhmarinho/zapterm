@@ -27,7 +27,6 @@ var eventosIgnorados = map[string]string{
 	"FBMessage":                     "só Messenger e Instagram",
 	"UserAbout":                     "o recado é pedido ao abrir o perfil",
 	"IdentityChange":                "o whatsmeow troca as chaves; o zapterm não mostra códigos de segurança",
-	"OfflineSyncPreview":            "só a previsão; OfflineSyncCompleted fecha",
 	"MediaRetry":                    "a mídia antiga volta pelo histórico (OpRefetch), não por retry receipt",
 	"NewsletterMilestone":           "marcos de canal seu, sem tela",
 	"NewsletterLiveUpdate":          "contagem de reações e visualizações ao vivo, sem tela",

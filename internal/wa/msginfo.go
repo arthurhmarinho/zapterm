@@ -8,19 +8,20 @@ import (
 	"go.mau.fi/whatsmeow/types"
 
 	"github.com/arthurhmarinho/zapterm/internal/ipc"
+	"github.com/arthurhmarinho/zapterm/internal/store"
 )
 
 // historyReceipts guarda os recibos por pessoa que vêm no histórico.
-func (d *Daemon) historyReceipts(ctx context.Context, chat, msgID string, rs []*waWeb.UserReceipt) {
+func (d *Daemon) historyReceipts(ctx context.Context, st *store.Store, cache *historyCache, chat, msgID string, rs []*waWeb.UserReceipt) {
 	for _, r := range rs {
 		j, err := types.ParseJID(r.GetUserJID())
 		if err != nil {
 			continue
 		}
-		user := d.normalize(ctx, j.ToNonAD()).String()
-		_ = d.st.AddReceipt(chat, msgID, user, 2, r.GetReceiptTimestamp()*1000)
-		_ = d.st.AddReceipt(chat, msgID, user, 3, r.GetReadTimestamp()*1000)
-		_ = d.st.AddReceipt(chat, msgID, user, 4, r.GetPlayedTimestamp()*1000)
+		user := d.normCached(ctx, cache, j).String()
+		_ = st.AddReceipt(chat, msgID, user, 2, r.GetReceiptTimestamp()*1000)
+		_ = st.AddReceipt(chat, msgID, user, 3, r.GetReadTimestamp()*1000)
+		_ = st.AddReceipt(chat, msgID, user, 4, r.GetPlayedTimestamp()*1000)
 	}
 }
 

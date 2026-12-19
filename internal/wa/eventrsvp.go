@@ -15,6 +15,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"github.com/arthurhmarinho/zapterm/internal/ipc"
+	"github.com/arthurhmarinho/zapterm/internal/store"
 )
 
 // Respostas a eventos (Vou / Talvez / Não vou). Vão cifradas com o segredo
@@ -31,14 +32,18 @@ var rsvpNames = map[waE2E.EventResponseMessage_EventResponseType]string{
 // rsvpLabels: a ordem e o rótulo das respostas no cartão.
 var rsvpLabels = [][2]string{{"going", "Vou"}, {"maybe", "Talvez"}, {"not_going", "Não vou"}}
 
-func (d *Daemon) saveRSVP(chat, eventID, voter string, r *waE2E.EventResponseMessage, ts int64) bool {
+func (d *Daemon) saveRSVPIn(st *store.Store, chat, eventID, voter string, r *waE2E.EventResponseMessage, ts int64) bool {
 	name, ok := rsvpNames[r.GetResponse()]
 	var opts []string
 	if ok {
 		opts = []string{name}
 	}
-	changed, err := d.st.SetPollVote(chat, eventID, voter, opts, ts)
+	changed, err := st.SetPollVote(chat, eventID, voter, opts, ts)
 	return err == nil && changed
+}
+
+func (d *Daemon) saveRSVP(chat, eventID, voter string, r *waE2E.EventResponseMessage, ts int64) bool {
+	return d.saveRSVPIn(d.st, chat, eventID, voter, r, ts)
 }
 
 // onEventResponse trata uma resposta recebida (de alguém, ou sua em outro
@@ -70,7 +75,7 @@ func (d *Daemon) onEventResponse(ctx context.Context, e *events.Message) bool {
 }
 
 // historyRSVPs grava as respostas que vêm junto do evento no histórico.
-func (d *Daemon) historyRSVPs(ctx context.Context, chat types.JID, wm *waWeb.WebMessageInfo) {
+func (d *Daemon) historyRSVPs(ctx context.Context, st *store.Store, cache *historyCache, chat types.JID, wm *waWeb.WebMessageInfo) {
 	eventID := wm.GetKey().GetID()
 	for _, u := range wm.GetEventResponses() {
 		k := u.GetEventResponseMessageKey()
@@ -80,10 +85,10 @@ func (d *Daemon) historyRSVPs(ctx context.Context, chat types.JID, wm *waWeb.Web
 			voter = d.me()
 		case k.GetParticipant() != "":
 			if j, err := types.ParseJID(k.GetParticipant()); err == nil {
-				voter = d.normalize(ctx, j.ToNonAD()).String()
+				voter = d.normCached(ctx, cache, j).String()
 			}
 		}
-		d.saveRSVP(chat.String(), eventID, voter, u.GetEventResponseMessage(), u.GetTimestampMS())
+		d.saveRSVPIn(st, chat.String(), eventID, voter, u.GetEventResponseMessage(), u.GetTimestampMS())
 	}
 }
 

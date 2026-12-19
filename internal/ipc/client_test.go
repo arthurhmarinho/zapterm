@@ -23,7 +23,7 @@ func TestFilaCheiaFechaAConexao(t *testing.T) {
 			return
 		}
 		enc := json.NewEncoder(c)
-		for range 400 {
+		for range 1200 {
 			if enc.Encode(Frame{Event: EvChat, Data: json.RawMessage("{}")}) != nil {
 				return
 			}

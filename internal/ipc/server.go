@@ -73,7 +73,7 @@ func (s *Server) Serve() error {
 		}
 		s.mu.Lock()
 		s.lastID++
-		cc := &conn{id: s.lastID, c: c, out: make(chan Frame, 256)}
+		cc := &conn{id: s.lastID, c: c, out: make(chan Frame, 1024)}
 		s.clients[cc] = struct{}{}
 		s.mu.Unlock()
 		go s.writer(cc)

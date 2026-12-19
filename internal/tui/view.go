@@ -716,9 +716,43 @@ func (m *model) viewFooter() string {
 		dot = fg(cDanger).Render("●")
 	}
 	right := dot + " " + sText2.Render(m.status) + " "
+	if badge := m.syncBadge(); badge != "" {
+		right = badge + sText2.Render(" · ") + right
+	}
 	left = ansi.Truncate(" "+left, m.w-lipgloss.Width(right)-1, "…")
 	gap := max(1, m.w-lipgloss.Width(left)-lipgloss.Width(right))
 	return paint(left+strings.Repeat(" ", gap)+right, cBgList, m.w)
+}
+
+var syncFrames = []string{"⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"}
+
+func (m *model) tickSync() tea.Cmd {
+	if m.sync == nil || m.syncTicking {
+		return nil
+	}
+	m.syncTicking = true
+	return tea.Tick(120*time.Millisecond, func(time.Time) tea.Msg { return syncTickMsg{} })
+}
+
+func (m *model) syncBadge() string {
+	if m.sync == nil {
+		return ""
+	}
+	spin := sGreen.Render(syncFrames[m.syncFrame%len(syncFrames)])
+	switch {
+	case m.sync.Kind == "history" && m.sync.Percent > 0:
+		return spin + " " + sText2.Render(fmt.Sprintf("sincronizando histórico %d%%", m.sync.Percent))
+	case m.sync.Kind == "history":
+		return spin + " " + sText2.Render("sincronizando histórico…")
+	case m.sync.Total > 0:
+		pct := m.sync.Percent
+		if pct <= 0 {
+			pct = min(100, m.sync.Done*100/m.sync.Total)
+		}
+		return spin + " " + sText2.Render(fmt.Sprintf("sincronizando %d%% (%d/%d)", pct, m.sync.Done, m.sync.Total))
+	default:
+		return spin + " " + sText2.Render("sincronizando…")
+	}
 }
 
 func (m *model) viewStickers(w int) string {

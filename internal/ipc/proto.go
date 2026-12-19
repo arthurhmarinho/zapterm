@@ -542,6 +542,14 @@ type Me struct {
 }
 
 // Status descreve a conexão com o WhatsApp.
+// SyncProgress descreve o andamento da sincronização offline ou de histórico.
+type SyncProgress struct {
+	Kind    string `json:"kind"`              // "offline" ou "history"
+	Done    int    `json:"done,omitempty"`
+	Total   int    `json:"total,omitempty"`
+	Percent int    `json:"percent,omitempty"` // 0..100
+}
+
 type Status struct {
 	State string `json:"state"` // connecting, pairing, online, offline, logged_out
 	Me    string `json:"me,omitempty"`
@@ -550,6 +558,8 @@ type Status struct {
 	CanCall bool `json:"can_call,omitempty"`
 	// Note: aviso fixo da conta (número bloqueado por um tempo, versão velha).
 	Note string `json:"note,omitempty"`
+	// Sync: andamento da sincronização em massa, se houver.
+	Sync *SyncProgress `json:"sync,omitempty"`
 	// Pair: o que a tela de login mostra (só com State "pairing").
 	Pair *PairInfo `json:"pair,omitempty"`
 }

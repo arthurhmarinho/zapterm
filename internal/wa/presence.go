@@ -19,6 +19,8 @@ func (d *Daemon) onReceipt(ctx context.Context, e *events.Receipt) {
 		d.onStatusReceipt(ctx, e)
 		return
 	}
+	d.noteOfflineItem()
+	bulk := d.inOfflineBulk()
 	chat := d.normalize(ctx, e.Chat).String()
 	// Recibo de leitura vindo de você mesmo = você leu em outro aparelho (o
 	// celular). Chega como "read" comum (ou "read-self", se o tracinho azul
@@ -33,7 +35,9 @@ func (d *Daemon) onReceipt(ctx context.Context, e *events.Receipt) {
 				d.notif.mu.Lock()
 				delete(d.notif.pending, chat)
 				d.notif.mu.Unlock()
-				d.pushChat(chat)
+				if !bulk {
+					d.pushChat(chat)
+				}
 			}
 		}
 		return
@@ -42,11 +46,13 @@ func (d *Daemon) onReceipt(ctx context.Context, e *events.Receipt) {
 	status := receiptStatus(e.Type)
 	if status > 0 {
 		user := d.normalize(ctx, e.Sender.ToNonAD()).String()
-		for _, id := range e.MessageIDs {
-			_ = d.st.AddReceipt(chat, id, user, status, e.Timestamp.UnixMilli())
+		_ = d.st.AddReceipts(chat, e.MessageIDs, user, status, e.Timestamp.UnixMilli())
+		if bulk {
+			if err := d.st.SetStatus(chat, e.MessageIDs, status); err != nil {
+				d.log.Warn("recibo", "err", err)
+			}
+			return
 		}
-	}
-	if status > 0 {
 		d.setMsgStatus(chat, e.MessageIDs, status)
 	}
 }

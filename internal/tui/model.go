@@ -149,6 +149,9 @@ type model struct {
 	endedCalls  map[string]bool
 	callTicking bool      // há um callTickMsg marcado
 	canCall     bool      // o daemon liga e atende ([calls] answer)
+	sync        *ipc.SyncProgress
+	syncFrame   int
+	syncTicking bool
 	callArmed   string    // conversa para a qual falta confirmar a ligação
 	callArmedAt time.Time // quando o primeiro clique foi dado
 
@@ -235,6 +238,11 @@ type (
 		cli *ipc.Client
 		f   ipc.Frame
 	}
+	evBatchMsg struct {
+		cli    *ipc.Client
+		frames []ipc.Frame
+	}
+	syncTickMsg struct{}
 	goneMsg      struct{ cli *ipc.Client }
 	reconnectMsg struct {
 		cli *ipc.Client
@@ -345,11 +353,25 @@ func (m *model) Init() tea.Cmd {
 
 func waitEvent(cli *ipc.Client) tea.Cmd {
 	return func() tea.Msg {
-		f, ok := <-cli.Events()
+		ch := cli.Events()
+		f, ok := <-ch
 		if !ok {
 			return goneMsg{cli}
 		}
-		return evMsg{cli, f}
+		frames := make([]ipc.Frame, 1, 64)
+		frames[0] = f
+		for range 63 {
+			select {
+			case next, ok := <-ch:
+				if !ok {
+					return evBatchMsg{cli, frames}
+				}
+				frames = append(frames, next)
+			default:
+				return evBatchMsg{cli, frames}
+			}
+		}
+		return evBatchMsg{cli, frames}
 	}
 }
 
@@ -746,10 +768,18 @@ func (m *model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, tea.Batch(m.onEvent(msg.f), waitEvent(m.cli))
 
+	case evBatchMsg:
+		if msg.cli != m.cli {
+			return m, nil
+		}
+		return m, tea.Batch(m.onEventBatch(msg.frames), waitEvent(m.cli))
+
 	case goneMsg:
 		if msg.cli != m.cli {
 			return m, nil
 		}
+		m.sync = nil
+		m.syncFrame = 0
 		m.forgetCalls() // sem o daemon, não há como saber quando param de tocar
 		m.rerenderKeepingPlace()
 		m.status = "daemon caiu, reconectando"
@@ -778,6 +808,15 @@ func (m *model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case callTickMsg:
 		m.callTicking = false
 		return m, m.tickCall() // redesenha; para quando a ligação acaba
+
+	case syncTickMsg:
+		m.syncTicking = false
+		if m.sync == nil {
+			m.syncFrame = 0
+			return m, nil
+		}
+		m.syncFrame++
+		return m, m.tickSync()
 
 	case stickersMsg:
 		if msg.tab != m.stickTab {
@@ -857,6 +896,63 @@ func (m *model) reloadAll() tea.Cmd {
 	}
 	if m.meOpen {
 		cmds = append(cmds, m.refreshMe())
+	}
+	return tea.Batch(cmds...)
+}
+
+func (m *model) onEventBatch(frames []ipc.Frame) tea.Cmd {
+	if len(frames) == 1 {
+		return m.onEvent(frames[0])
+	}
+	var cmds []tea.Cmd
+	var lastStatus *ipc.Status
+	reload := false
+	chatsDirty := false
+	pendingChats := map[string]ipc.Chat{}
+
+	for _, f := range frames {
+		switch f.Event {
+		case ipc.EvStatus:
+			var st ipc.Status
+			if json.Unmarshal(f.Data, &st) == nil {
+				s := st
+				lastStatus = &s
+			}
+		case ipc.EvReload:
+			reload = true
+		case ipc.EvChat:
+			var c ipc.Chat
+			if json.Unmarshal(f.Data, &c) == nil && c.JID != statusChat {
+				pendingChats[c.JID] = c
+				chatsDirty = true
+			}
+		default:
+			if cmd := m.onEvent(f); cmd != nil {
+				cmds = append(cmds, cmd)
+			}
+		}
+	}
+	if chatsDirty {
+		for _, c := range pendingChats {
+			if i := m.chatIndex(c.JID); i >= 0 {
+				m.chats[i] = c
+			} else {
+				m.chats = append(m.chats, c)
+			}
+			if c.JID == m.active {
+				m.activeChat = c
+			}
+		}
+		m.sortChats()
+		m.applyFilter()
+	}
+	if lastStatus != nil {
+		if cmd := m.onStatus(*lastStatus); cmd != nil {
+			cmds = append(cmds, cmd)
+		}
+	}
+	if reload {
+		cmds = append(cmds, m.loadChats(), m.reloadGallery(), m.afterRefetch(), m.loadStatuses())
 	}
 	return tea.Batch(cmds...)
 }
