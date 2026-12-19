@@ -238,6 +238,7 @@ func Run(ctx context.Context, opt Options) error {
 		d.connect()
 	}
 	defer d.stopConnecting()
+	defer d.clearSyncState()
 	defer d.cli.Disconnect()
 	defer d.hangupAll() // antes de desconectar, para o aviso de fim sair
 	if d.paired() {
@@ -502,6 +503,10 @@ func (d *Daemon) onMessageIn(ctx context.Context, st *store.Store, e *events.Mes
 	isStatus := isStatusJID(e.Info.Chat)
 	unwrapEvent(e)
 	chat := d.normCached(ctx, cache, e.Info.Chat)
+	if cache != nil && isHistoryProtocolMsg(e.Message) {
+		cache.postOps = append(cache.postOps, pendingHistoryOp{protoEvt: e})
+		return true
+	}
 	if d.onEphemeralSetting(ctx, e) || d.onPollVote(ctx, e) || d.onEventResponse(ctx, e) || d.onPinMessage(ctx, e) ||
 		d.onKeepInChat(ctx, e) || d.onChange(ctx, e, live) { // edição, remoção ou reação: muda outra mensagem
 		d.dropPendingIn(st, chat.String(), e.Info.ID, cache == nil)
@@ -636,6 +641,16 @@ func historyEdit(e *events.Message) bool {
 		unwrapContent(e.SourceWebMsg.GetMessage()).GetProtocolMessage().GetType() == waE2E.ProtocolMessage_MESSAGE_EDIT
 }
 
+func isHistoryProtocolMsg(msg *waE2E.Message) bool {
+	return msg.GetProtocolMessage() != nil ||
+		msg.GetReactionMessage() != nil ||
+		msg.GetEncReactionMessage() != nil ||
+		msg.GetPollUpdateMessage() != nil ||
+		msg.GetEncEventResponseMessage() != nil ||
+		msg.GetPinInChatMessage() != nil ||
+		msg.GetKeepInChatMessage() != nil
+}
+
 func (d *Daemon) onHistory(ctx context.Context, e *events.HistorySync) {
 	convs := e.Data.GetConversations()
 	n := 0
@@ -709,6 +724,10 @@ func (d *Daemon) onHistory(ctx context.Context, e *events.HistorySync) {
 		}
 	}
 	for _, op := range cache.postOps {
+		if op.protoEvt != nil {
+			d.onMessage(ctx, op.protoEvt, false)
+			continue
+		}
 		if op.editEvt != nil {
 			d.changeMu.Lock()
 			if now, oldRaw, err := d.st.Message(op.chat, op.id); err == nil && !ownLine(now) {

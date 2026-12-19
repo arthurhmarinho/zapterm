@@ -120,12 +120,19 @@ func (d *Daemon) connectLater(wait time.Duration) {
 	if d.connTimer != nil {
 		d.connTimer.Stop()
 	}
-	d.connTimer = d.afterFunc(wait, "reconectar", func() {
+	var t *time.Timer
+	t = d.afterFunc(wait, "reconectar", func() {
+		d.connMu.Lock()
+		if d.connTimer == t {
+			d.connTimer = nil
+		}
+		d.connMu.Unlock()
 		if d.cli.IsConnected() {
 			return
 		}
 		d.connect()
 	})
+	d.connTimer = t
 }
 
 // stopConnecting cancela a tentativa agendada e recusa novas (o Run acabou).

@@ -14,6 +14,7 @@ import (
 type pendingHistoryOp struct {
 	chat, id string
 	editEvt  *events.Message // nil = apenas applyPending
+	protoEvt *events.Message // mensagem de protocolo/mudança adiada para fora da transação
 }
 
 type historyCache struct {
@@ -258,12 +259,12 @@ func (d *Daemon) broadcastSyncStatus(force bool) {
 		}
 		d.sync.lastBroadcast = now
 	}
-	d.sync.mu.Unlock()
-
 	d.mu.Lock()
 	d.status.Sync = prog
 	s := d.status
 	d.mu.Unlock()
+	d.sync.mu.Unlock()
+
 	if d.srv != nil {
 		d.srv.Broadcast(ipc.EvStatus, s)
 	}
