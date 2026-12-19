@@ -23,6 +23,14 @@ func (m *model) onStatus(st ipc.Status) tea.Cmd {
 	var cmds []tea.Cmd
 	m.status, m.pair, m.note = st.State, st.Pair, st.Note
 	m.canCall = st.CanCall
+	m.sync = st.Sync
+	if m.sync != nil {
+		if cmd := m.tickSync(); cmd != nil {
+			cmds = append(cmds, cmd)
+		}
+	} else {
+		m.syncFrame = 0
+	}
 	if st.State == "logged_out" || st.State == "pairing" && was != "pairing" {
 		m.forgetDrafts()
 		m.forgetOutbox()

@@ -149,6 +149,9 @@ type model struct {
 	endedCalls  map[string]bool
 	callTicking bool      // há um callTickMsg marcado
 	canCall     bool      // o daemon liga e atende ([calls] answer)
+	sync        *ipc.SyncProgress
+	syncFrame   int
+	syncTicking bool
 	callArmed   string    // conversa para a qual falta confirmar a ligação
 	callArmedAt time.Time // quando o primeiro clique foi dado
 
@@ -239,6 +242,7 @@ type (
 		cli    *ipc.Client
 		frames []ipc.Frame
 	}
+	syncTickMsg struct{}
 	goneMsg      struct{ cli *ipc.Client }
 	reconnectMsg struct {
 		cli *ipc.Client
@@ -774,6 +778,8 @@ func (m *model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if msg.cli != m.cli {
 			return m, nil
 		}
+		m.sync = nil
+		m.syncFrame = 0
 		m.forgetCalls() // sem o daemon, não há como saber quando param de tocar
 		m.rerenderKeepingPlace()
 		m.status = "daemon caiu, reconectando"
@@ -802,6 +808,15 @@ func (m *model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case callTickMsg:
 		m.callTicking = false
 		return m, m.tickCall() // redesenha; para quando a ligação acaba
+
+	case syncTickMsg:
+		m.syncTicking = false
+		if m.sync == nil {
+			m.syncFrame = 0
+			return m, nil
+		}
+		m.syncFrame++
+		return m, m.tickSync()
 
 	case stickersMsg:
 		if msg.tab != m.stickTab {
