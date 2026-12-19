@@ -544,7 +544,7 @@ type Me struct {
 // Status descreve a conexão com o WhatsApp.
 // SyncProgress descreve o andamento da sincronização offline ou de histórico.
 type SyncProgress struct {
-	Kind    string `json:"kind"`              // "offline" ou "history"
+	Kind    string `json:"kind"` // "offline" ou "history"
 	Done    int    `json:"done,omitempty"`
 	Total   int    `json:"total,omitempty"`
 	Percent int    `json:"percent,omitempty"` // 0..100

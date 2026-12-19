@@ -20,6 +20,7 @@ import (
 	"charm.land/bubbles/v2/viewport"
 	tea "charm.land/bubbletea/v2"
 
+	"github.com/arthurhmarinho/zapterm/internal/avatar"
 	"github.com/arthurhmarinho/zapterm/internal/ipc"
 	"github.com/arthurhmarinho/zapterm/internal/outbox"
 )
@@ -147,8 +148,8 @@ type model struct {
 	// resposta dele não trazer de volta uma chamada que já acabou.
 	liveCalls   map[string]ipc.Call
 	endedCalls  map[string]bool
-	callTicking bool      // há um callTickMsg marcado
-	canCall     bool      // o daemon liga e atende ([calls] answer)
+	callTicking bool // há um callTickMsg marcado
+	canCall     bool // o daemon liga e atende ([calls] answer)
 	sync        *ipc.SyncProgress
 	syncFrame   int
 	syncTicking bool
@@ -242,7 +243,7 @@ type (
 		cli    *ipc.Client
 		frames []ipc.Frame
 	}
-	syncTickMsg struct{}
+	syncTickMsg  struct{}
 	goneMsg      struct{ cli *ipc.Client }
 	reconnectMsg struct {
 		cli *ipc.Client
@@ -1380,10 +1381,10 @@ func (m *model) avatar(jid, name string, cols, rows int) string {
 	}
 	f, ok := m.fallbacks[jid]
 	if !ok {
-		f = fallbackAvatarFile(jid, name)
+		f = avatar.File(jid, name)
 		m.fallbacks[jid] = f
 	}
-	if b := m.imgs.block(f, fallbackPx, fallbackPx, cols, rows); b != "" {
+	if b := m.imgs.block(f, avatar.Px, avatar.Px, cols, rows); b != "" {
 		return b
 	}
 	return textAvatar(jid, name, cols, rows)

@@ -4,6 +4,8 @@ import (
 	"os"
 	"testing"
 	"time"
+
+	"github.com/arthurhmarinho/zapterm/internal/avatar"
 )
 
 // Mostra uma notificação de teste no servidor real e espera interação:
@@ -21,8 +23,9 @@ func TestDesktopReal(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	id, err := d.show("teste@s.whatsapp.net", "zapterm · teste",
-		"Clique para testar abrir, ou responda aqui (nada é enviado)", "", 0)
+	id, err := d.show("teste@s.whatsapp.net", "Maria Teste",
+		"Clique para testar abrir, ou responda aqui (nada é enviado)",
+		avatar.File("teste@s.whatsapp.net", "Maria Teste"), 0)
 	if err != nil {
 		t.Fatal(err)
 	}

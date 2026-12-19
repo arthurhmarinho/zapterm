@@ -22,6 +22,7 @@ import (
 	"go.mau.fi/whatsmeow/types/events"
 	"google.golang.org/protobuf/proto"
 
+	"github.com/arthurhmarinho/zapterm/internal/avatar"
 	"github.com/arthurhmarinho/zapterm/internal/ipc"
 	"github.com/arthurhmarinho/zapterm/internal/paths"
 )
@@ -317,5 +318,38 @@ func TestDesconectarApagaOsRascunhos(t *testing.T) {
 	}
 	if _, err := os.Stat(outra); err != nil {
 		t.Fatal("apagou os de outra conta")
+	}
+}
+
+// Sem foto, a notificação leva o círculo com as iniciais do contato.
+func TestNotificacaoSemFotoUsaIniciais(t *testing.T) {
+	t.Setenv("XDG_CACHE_HOME", t.TempDir())
+	d, _ := daemonComGrupo(t)
+	d.avatars = newAvatars(&fotosFalsas{})
+	d.avatars.limiter.Reset(time.Millisecond)
+	d.cfg.Privacy.Notifications = true
+	var foto string
+	d.showFn = func(_, _, _, photo string, _ uint32, _ ...string) (uint32, error) {
+		foto = photo
+		return 7, nil
+	}
+	d.notify(ipc.Message{ID: "x", Chat: ana.String(), Kind: "text", Text: "oi"}, ana, "Ana Lima")
+	if want := avatar.File(ana.String(), "Ana Lima"); foto == "" || foto != want {
+		t.Fatalf("foto %q, queria %q", foto, want)
+	}
+}
+
+func TestFotoComSelo(t *testing.T) {
+	t.Setenv("XDG_CACHE_HOME", t.TempDir())
+	foto := avatar.File("1@s.whatsapp.net", "Ana Lima")
+	got := badgedPhoto(foto)
+	if got == foto {
+		t.Fatal("o selo não foi aplicado")
+	}
+	if again := badgedPhoto(foto); again != got {
+		t.Fatal("deveria reaproveitar o arquivo do cache")
+	}
+	if p := badgedPhoto("/nao/existe.png"); p != "/nao/existe.png" {
+		t.Fatalf("sem foto legível devolve a original: %q", p)
 	}
 }
