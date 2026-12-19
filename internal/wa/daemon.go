@@ -93,11 +93,12 @@ type Daemon struct {
 	commMu      sync.Mutex
 	commStarted bool // a busca das comunidades já foi feita (ou está em andamento)
 
-	connectFn func() error // nil = d.cli.Connect (reconnect.go)
-	connMu    sync.Mutex
-	connTimer *time.Timer // próxima tentativa de conectar
-	connTries int         // falhas seguidas (o espaço entre tentativas cresce)
-	connDone  bool        // o Run acabou: não agenda mais
+	connectFn       func() error // nil = d.cli.Connect (reconnect.go)
+	connMu          sync.Mutex
+	connTimer       *time.Timer // próxima tentativa de conectar
+	connTries       int         // falhas seguidas (o espaço entre tentativas cresce)
+	connDone        bool        // o Run acabou: não agenda mais
+	noAutoReconnect bool        // evento terminal/manual: watchdog e ConnectFailure não reconectam
 }
 
 // clientSetup é o gancho dos testes para trocar a rede do cliente logo depois de
@@ -341,6 +342,7 @@ func (d *Daemon) onEvent(evt any) {
 	ctx := context.Background()
 	switch e := evt.(type) {
 	case *events.Connected:
+		d.resetReconnect()
 		d.setStatus("online")
 		d.goSafe("não lidas", func() { d.pushUnread(true) }) // o widget pode ter subido antes do daemon
 		d.refreshAppState()
@@ -356,13 +358,20 @@ func (d *Daemon) onEvent(evt any) {
 	case *events.Disconnected:
 		if d.paired() { // no pareamento o QR expira e o socket cai: segue "pairing"
 			d.setStatus("offline")
+			d.scheduleDisconnectWatchdog()
 		}
 	case *events.StreamReplaced:
 		d.log.Warn("outra instância conectou com a mesma sessão")
+		d.disableAutoReconnect()
 		d.setNote(replacedNote)
 	case *events.ConnectFailure:
 		d.log.Error("o WhatsApp recusou a conexão", "motivo", int(e.Reason), "msg", e.Message)
 		d.setNote(connectFailureNote(e))
+		if retryableConnectFailure(e.Reason) {
+			d.connectLater(connectRetryBase)
+		} else {
+			d.disableAutoReconnect()
+		}
 	case *events.KeepAliveTimeout:
 		// O whatsmeow reconecta sozinho; até lá a conexão está duvidosa.
 		if d.paired() {
@@ -373,6 +382,7 @@ func (d *Daemon) onEvent(evt any) {
 			d.setStatus("online")
 		}
 	case *events.LoggedOut:
+		d.disableAutoReconnect()
 		d.goSafe("sessão encerrada", func() { d.onLoggedOut(e) }) // espera o whatsmeow apagar a sessão e encerra o daemon
 	case *events.Message:
 		d.onMessage(ctx, e, true)
@@ -402,12 +412,14 @@ func (d *Daemon) onEvent(evt any) {
 		d.srv.Broadcast(ipc.EvMe, nil)
 	case *events.TemporaryBan:
 		d.log.Error("número bloqueado por um tempo", "code", e.Code, "expira", e.Expire)
+		d.disableAutoReconnect()
 		d.setNote(banNote(e))
 		// O whatsmeow não reconecta depois do bloqueio: volta quando ele acabar
 		// (mais um pouco, para os aparelhos não voltarem todos no mesmo segundo).
 		d.connectLater(e.Expire + banJitter())
 	case *events.ClientOutdated:
 		d.log.Error("o WhatsApp recusou esta versão")
+		d.disableAutoReconnect()
 		d.setNote(outdatedNote)
 	case *events.Picture:
 		d.onPicture(ctx, e)
