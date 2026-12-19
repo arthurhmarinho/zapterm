@@ -98,6 +98,48 @@ func (e *fakeEngine) Play(meowcaller.AudioSource) *meowcaller.Player {
 	return nil
 }
 
+func (e *fakeEngine) ReceiveVideo(meowcaller.VideoSink) {
+	e.log.add("destino vídeo")
+}
+
+func (e *fakeEngine) SendVideo([]byte) error {
+	e.log.add("enviar vídeo")
+	return nil
+}
+
+func (e *fakeEngine) StartVideo() error {
+	e.log.add("iniciar vídeo")
+	return nil
+}
+
+func (e *fakeEngine) AcceptVideo() error {
+	e.log.add("aceitar vídeo")
+	return nil
+}
+
+func (e *fakeEngine) StopVideo() error {
+	e.log.add("parar vídeo")
+	return nil
+}
+
+func (e *fakeEngine) SetVideoEnabled(on bool) error {
+	if on {
+		e.log.add("vídeo ligado")
+	} else {
+		e.log.add("vídeo desligado")
+	}
+	return nil
+}
+
+func (e *fakeEngine) OnVideoState(func(meowcaller.VideoState)) {}
+
+func (e *fakeEngine) AddParticipant(_ context.Context, target string) error {
+	e.log.add("adicionar " + target)
+	return nil
+}
+
+func (e *fakeEngine) OnGroupState(func(meowcaller.GroupCallState)) {}
+
 func (e *fakeEngine) Answer() error {
 	e.log.add("atender")
 	if e.during != nil {
@@ -291,8 +333,11 @@ func TestFiltroDeOfertas(t *testing.T) {
 	if !a.offerGate(meowcaller.Offer{}) {
 		t.Fatal("voz 1:1 barrada")
 	}
-	if a.offerGate(meowcaller.Offer{Group: true}) || a.offerGate(meowcaller.Offer{Video: true}) {
-		t.Fatal("grupo ou vídeo passaram")
+	if a.offerGate(meowcaller.Offer{Group: true}) {
+		t.Fatal("grupo passou")
+	}
+	if !a.offerGate(meowcaller.Offer{Video: true}) {
+		t.Fatal("vídeo 1:1 barrado")
 	}
 	a.answer()
 	if a.offerGate(meowcaller.Offer{}) {
@@ -591,7 +636,7 @@ func canDial(t *testing.T) *dialing {
 	d.callAudioFn = func(func(string)) (callMic, callSpeaker, error) {
 		return fakeMic{a.audio}, fakeSpeaker{a.audio}, nil
 	}
-	d.dialCall = func(_ context.Context, target string) (callHandle, string, error) {
+	d.dialCall = func(_ context.Context, target string, _ bool) (callHandle, string, error) {
 		a.dialed = append(a.dialed, target)
 		if a.during != nil {
 			a.during()
@@ -841,5 +886,164 @@ func TestLinhaDeChamadaNaoViraMensagem(t *testing.T) {
 		if err := a.cli.Call(req, nil); err == nil || err.Error() != errOwnLine.Error() {
 			t.Errorf("%s: %v", req.Op, err)
 		}
+	}
+}
+
+type fakeCam struct {
+	log    *registro
+	mu     sync.Mutex
+	closed bool
+}
+
+func (c *fakeCam) Start() error {
+	c.log.add("camera start")
+	return nil
+}
+
+func (c *fakeCam) Close() error {
+	c.mu.Lock()
+	if !c.closed {
+		c.closed = true
+		c.log.add("camera close")
+	}
+	c.mu.Unlock()
+	return nil
+}
+
+type fakeVDec struct {
+	log    *registro
+	mu     sync.Mutex
+	closed bool
+}
+
+func (v *fakeVDec) WriteVideo([]byte) error { return nil }
+func (v *fakeVDec) Close() error {
+	v.mu.Lock()
+	if !v.closed {
+		v.closed = true
+		v.log.add("decoder close")
+	}
+	v.mu.Unlock()
+	return nil
+}
+
+func TestStartVideoCallAndHangupClosesCamera(t *testing.T) {
+	a := canDial(t)
+	cam := &fakeCam{log: a.log}
+	vdec := &fakeVDec{log: a.log}
+	a.callCameraFn = func(func([]byte) error, func(string)) (callCamera, error) {
+		a.log.add("camera open")
+		return cam, nil
+	}
+	a.callDecoderFn = func(func(string, int, int), func(string)) (callVideoDecoder, error) {
+		a.log.add("decoder open")
+		return vdec, nil
+	}
+	var gotVideo bool
+	a.dialCall = func(_ context.Context, target string, video bool) (callHandle, string, error) {
+		gotVideo = video
+		a.dialed = append(a.dialed, target)
+		return a.engine, testCallID, nil
+	}
+
+	if err := a.cli.Call(ipc.Request{Op: ipc.OpStartCall, Chat: callerJID, Text: "video"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if !gotVideo {
+		t.Fatal("dialCall não recebeu video=true")
+	}
+	a.next() // temp
+	calling := a.next()
+	if !calling.Video {
+		t.Fatalf("chamada deveria ser de vídeo: %+v", calling)
+	}
+	if a.log.count("camera open") != 0 {
+		t.Fatal("câmera abriu antes de atenderem")
+	}
+	if got := a.line(); got != "📹 Chamada de vídeo feita · chamando" {
+		t.Fatalf("texto inesperado: %q", got)
+	}
+
+	a.engine.accept()
+	ans := a.next()
+	for ans.State == ipc.CallCalling {
+		ans = a.next()
+	}
+	if ans.State != ipc.CallAnswered || !ans.CameraOn {
+		t.Fatalf("estado após atender vídeo inesperado: %+v", ans)
+	}
+	if a.log.count("camera open") != 1 || a.log.count("decoder open") != 1 {
+		t.Fatalf("log inesperado: %v", a.log.all())
+	}
+
+	if err := a.cli.Call(ipc.Request{Op: ipc.OpHangupCall}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if a.log.count("camera close") != 1 || a.log.count("decoder close") != 1 {
+		t.Fatalf("não fechou câmera/decoder no hangup: %v", a.log.all())
+	}
+}
+
+func TestToggleCallVideoAndUpgrade(t *testing.T) {
+	a := canDial(t)
+	a.callCameraFn = func(func([]byte) error, func(string)) (callCamera, error) {
+		return &fakeCam{log: a.log}, nil
+	}
+	a.callDecoderFn = func(func(string, int, int), func(string)) (callVideoDecoder, error) {
+		return &fakeVDec{log: a.log}, nil
+	}
+	a.calling()
+	a.engine.accept()
+	_ = a.next()
+
+	// Upgrade de voz para vídeo
+	if err := a.cli.Call(ipc.Request{Op: ipc.OpCallVideo, Text: "1"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if a.log.count("iniciar vídeo") != 1 {
+		t.Fatalf("não chamou StartVideo: %v", a.log.all())
+	}
+	var live []ipc.Call
+	if err := a.cli.Call(ipc.Request{Op: ipc.OpCalls}, &live); err != nil || len(live) != 1 || !live[0].CameraOn || !live[0].Video {
+		t.Fatalf("estado após ligar vídeo: %+v %v", live, err)
+	}
+
+	// Desligar câmera
+	if err := a.cli.Call(ipc.Request{Op: ipc.OpCallVideo, Text: "0"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if a.log.count("camera close") != 1 || a.log.count("vídeo desligado") != 1 {
+		t.Fatalf("não desligou câmera: %v", a.log.all())
+	}
+}
+
+func TestAddCallParticipant(t *testing.T) {
+	a := canDial(t)
+	const otherJID = "5511888888888@s.whatsapp.net"
+
+	// Sem ligação ativa
+	if err := a.cli.Call(ipc.Request{Op: ipc.OpCallAddParticipant, Chat: otherJID}, nil); err == nil {
+		t.Fatal("esperava erro sem ligação ativa")
+	}
+
+	a.calling()
+	a.engine.accept()
+	_ = a.next()
+
+	// Alvo inválido (grupo)
+	if err := a.cli.Call(ipc.Request{Op: ipc.OpCallAddParticipant, Chat: "123@g.us"}, nil); err == nil {
+		t.Fatal("esperava erro para grupo")
+	}
+
+	// Sucesso
+	if err := a.cli.Call(ipc.Request{Op: ipc.OpCallAddParticipant, Chat: otherJID}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if a.log.count("adicionar "+otherJID) != 1 {
+		t.Fatalf("não adicionou participante: %v", a.log.all())
+	}
+	var live []ipc.Call
+	if err := a.cli.Call(ipc.Request{Op: ipc.OpCalls}, &live); err != nil || len(live) != 1 || len(live[0].Participants) == 0 {
+		t.Fatalf("participante não apareceu em OpCalls: %+v %v", live, err)
 	}
 }

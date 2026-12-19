@@ -71,8 +71,10 @@ const (
 	OpCalls       = "calls"        // chamadas vivas: tocando ou atendidas ([]Call)
 	OpAnswerCall  = "answer_call"  // atende a chamada tocando da linha Msg no Chat; ela desliga se esta conexão cair
 	OpHangupCall  = "hangup_call"  // desliga a ligação daqui (ou cancela a que está chamando)
-	OpStartCall   = "start_call"   // liga (voz) para a pessoa de Chat; a ligação desliga se esta conexão cair
-	OpMuteCall    = "mute_call"    // Text "1" liga o mudo da ligação atendida aqui, "0" desliga
+	OpStartCall          = "start_call"           // liga (voz, ou Text "video") para a pessoa de Chat; a ligação desliga se esta conexão cair
+	OpMuteCall           = "mute_call"            // Text "1" liga o mudo da ligação atendida aqui, "0" desliga
+	OpCallVideo          = "call_video"           // Text "1" liga a câmera (ou faz upgrade áudio→vídeo), "0" desliga
+	OpCallAddParticipant = "call_add_participant" // convida Chat (JID de pessoa) para a ligação ativa
 	OpNewGroup    = "new_group"    // cria o grupo Text com os participantes Options (JIDs); devolve o JID
 	OpGroupSet    = "group_set"    // muda Text (name, topic, photo, announce, locked, approval, addmode, approve, reject) do grupo Chat para Options[0]
 	OpGroupReqs   = "group_reqs"   // pedidos para entrar no grupo Chat ([]ProfileMember)
@@ -112,7 +114,8 @@ const (
 	EvMe       = "me"       // a sua privacidade mudou em outro aparelho
 	EvOutbox   = "outbox"   // um envio não saiu e ficou no outbox da conta (Data: o JID): leia de novo
 	EvCleared  = "cleared"  // conversa limpa (Data: o JID): recarregue as mensagens
-	EvCall     = "call"     // uma chamada mudou de estado (Data: Call)
+	EvCall      = "call"       // uma chamada mudou de estado (Data: Call)
+	EvCallFrame = "call_frame" // novo quadro PNG do vídeo da chamada ativa (Data: CallFrame)
 )
 
 // Call é uma chamada de voz ou vídeo recebida, enquanto está viva.
@@ -128,10 +131,22 @@ type Call struct {
 	CanAnswer bool `json:"can_answer,omitempty"`
 	// Here: ligação deste computador (atendida ou feita aqui); Muted e Note
 	// valem só para ela. Outgoing: foi feita daqui.
-	Outgoing bool   `json:"outgoing,omitempty"`
-	Here     bool   `json:"here,omitempty"`
-	Muted    bool   `json:"muted,omitempty"`
-	Note     string `json:"note,omitempty"` // problema no áudio, para mostrar
+	Outgoing     bool     `json:"outgoing,omitempty"`
+	Here         bool     `json:"here,omitempty"`
+	Muted        bool     `json:"muted,omitempty"`
+	CameraOn     bool     `json:"camera_on,omitempty"`
+	PeerVideo    bool     `json:"peer_video,omitempty"`
+	Participants []string `json:"participants,omitempty"`
+	Note         string   `json:"note,omitempty"` // problema no áudio, para mostrar
+}
+
+// CallFrame aponta para o arquivo PNG mais recente decodificado da chamada de vídeo.
+type CallFrame struct {
+	ID     string `json:"id"`
+	Path   string `json:"path"`
+	Width  int    `json:"width"`
+	Height int    `json:"height"`
+	Seq    uint64 `json:"seq"`
 }
 
 // Estados de Call. CallEnded só aparece em EvCall: OpCalls devolve as vivas.

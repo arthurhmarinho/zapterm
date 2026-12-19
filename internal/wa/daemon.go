@@ -74,9 +74,11 @@ type Daemon struct {
 
 	recovery recoveries // cópias do app state pedidas ao celular (appstaterecovery.go)
 
-	callAudioFn func(onFail func(string)) (callMic, callSpeaker, error) // o áudio falso dos testes
+	callAudioFn   func(onFail func(string)) (callMic, callSpeaker, error)                              // o áudio falso dos testes
+	callCameraFn  func(onAU func([]byte) error, onFail func(string)) (callCamera, error)               // a câmera falsa dos testes
+	callDecoderFn func(onFrame func(path string, w, h int), onFail func(string)) (callVideoDecoder, error) // o decoder falso dos testes
 	// dialCall liga para alguém; nil = ligar desligado.
-	dialCall func(ctx context.Context, target string) (callHandle, string, error)
+	dialCall func(ctx context.Context, target string, video bool) (callHandle, string, error)
 
 	flying flights // envios em andamento, pelo ID (once.go)
 
@@ -1101,11 +1103,15 @@ func (d *Daemon) handle(conn uint64, req ipc.Request) (res any, err error) {
 	case ipc.OpAnswerCall:
 		return nil, d.answerCall(conn, req.Chat, req.Msg)
 	case ipc.OpStartCall:
-		return nil, d.startCall(conn, req.Chat)
+		return nil, d.startCall(conn, req.Chat, req.Text == "video")
 	case ipc.OpHangupCall:
 		return nil, d.hangupCall()
 	case ipc.OpMuteCall:
 		return nil, d.muteCall(req.Text == "1")
+	case ipc.OpCallVideo:
+		return nil, d.toggleCallVideo(req.Text == "1")
+	case ipc.OpCallAddParticipant:
+		return nil, d.addCallParticipant(ctx, req.Chat)
 	case ipc.OpGroupMember:
 		return nil, d.groupMember(ctx, req.Chat, req.Msg, req.Text)
 	case ipc.OpInviteLink:
