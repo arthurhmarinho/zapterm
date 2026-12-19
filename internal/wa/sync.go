@@ -239,12 +239,32 @@ func (d *Daemon) clearSyncState() {
 	}
 }
 
+const syncBroadcastMinInterval = 250 * time.Millisecond
+
 func (d *Daemon) broadcastSyncStatus(force bool) {
-	if !force || d.srv == nil {
+	now := time.Now()
+	d.sync.mu.Lock()
+	if !force && d.sync.active && !d.sync.lastBroadcast.IsZero() && now.Sub(d.sync.lastBroadcast) < syncBroadcastMinInterval {
+		d.sync.mu.Unlock()
 		return
 	}
+	var prog *ipc.SyncProgress
+	if d.sync.active {
+		prog = &ipc.SyncProgress{
+			Kind:    d.sync.kind,
+			Done:    d.sync.done,
+			Total:   d.sync.total,
+			Percent: d.sync.percent,
+		}
+		d.sync.lastBroadcast = now
+	}
+	d.sync.mu.Unlock()
+
 	d.mu.Lock()
+	d.status.Sync = prog
 	s := d.status
 	d.mu.Unlock()
-	d.srv.Broadcast(ipc.EvStatus, s)
+	if d.srv != nil {
+		d.srv.Broadcast(ipc.EvStatus, s)
+	}
 }

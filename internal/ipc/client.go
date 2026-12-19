@@ -45,7 +45,7 @@ func Dial(path string) (*Client, error) {
 		c:       c,
 		enc:     json.NewEncoder(c),
 		pending: map[int64]chan Frame{},
-		events:  make(chan Frame, 256),
+		events:  make(chan Frame, 1024),
 		closed:  make(chan struct{}),
 	}
 	go cl.loop()
