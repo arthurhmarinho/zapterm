@@ -17,6 +17,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"github.com/arthurhmarinho/zapterm/internal/ipc"
+	"github.com/arthurhmarinho/zapterm/internal/store"
 )
 
 // Enquetes. O voto chega cifrado com o segredo da enquete (o whatsmeow
@@ -57,7 +58,7 @@ func (d *Daemon) onPollVote(ctx context.Context, e *events.Message) bool {
 
 // historyPolls grava os votos que vêm junto da enquete no histórico (já
 // decifrados pelo celular).
-func (d *Daemon) historyPolls(ctx context.Context, chat types.JID, wm *waWeb.WebMessageInfo) {
+func (d *Daemon) historyPolls(ctx context.Context, st *store.Store, cache *historyCache, chat types.JID, wm *waWeb.WebMessageInfo) {
 	pollID := wm.GetKey().GetID()
 	for _, u := range wm.GetPollUpdates() {
 		k := u.GetPollUpdateMessageKey()
@@ -67,10 +68,10 @@ func (d *Daemon) historyPolls(ctx context.Context, chat types.JID, wm *waWeb.Web
 			voter = d.me()
 		case k.GetParticipant() != "":
 			if j, err := types.ParseJID(k.GetParticipant()); err == nil {
-				voter = d.normalize(ctx, j.ToNonAD()).String()
+				voter = d.normCached(ctx, cache, j).String()
 			}
 		}
-		_, _ = d.st.SetPollVote(chat.String(), pollID, voter, hexHashes(u.GetVote().GetSelectedOptions()), u.GetSenderTimestampMS())
+		_, _ = st.SetPollVote(chat.String(), pollID, voter, hexHashes(u.GetVote().GetSelectedOptions()), u.GetSenderTimestampMS())
 	}
 }
 

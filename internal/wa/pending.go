@@ -10,6 +10,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"github.com/arthurhmarinho/zapterm/internal/ipc"
+	"github.com/arthurhmarinho/zapterm/internal/store"
 )
 
 // Mensagem que chegou e não deu para decifrar: o WhatsApp pede de novo a quem
@@ -61,28 +62,40 @@ func (d *Daemon) onUndecryptable(ctx context.Context, e *events.UndecryptableMes
 // fillPending põe a retransmissão no lugar da linha "aguardando". true se a
 // mensagem era esperada (e já foi tratada).
 func (d *Daemon) fillPending(ctx context.Context, m ipc.Message, raw []byte) bool {
-	ok, err := d.st.ReplacePending(m, raw)
+	return d.fillPendingIn(ctx, d.st, m, raw, true)
+}
+
+func (d *Daemon) fillPendingIn(ctx context.Context, st *store.Store, m ipc.Message, raw []byte, notify bool) bool {
+	ok, err := st.ReplacePending(m, raw)
 	if err != nil {
 		d.log.Error("retransmissão", "err", err)
 	}
 	if !ok {
 		return false
 	}
-	d.applyPending(ctx, m.Chat, m.ID) // editada enquanto era esperada
-	d.pushUpdate(m.Chat, m.ID)
-	d.pushChat(m.Chat)
+	if notify {
+		d.applyPending(ctx, m.Chat, m.ID) // editada enquanto era esperada
+		d.pushUpdate(m.Chat, m.ID)
+		d.pushChat(m.Chat)
+	}
 	return true
 }
 
 // dropPending: a retransmissão não era conteúdo (reação, protocolo): a linha
 // "aguardando" sai.
 func (d *Daemon) dropPending(chat, id string) {
-	ok, err := d.st.DropPending(chat, id)
+	d.dropPendingIn(d.st, chat, id, true)
+}
+
+func (d *Daemon) dropPendingIn(st *store.Store, chat, id string, notify bool) {
+	ok, err := st.DropPending(chat, id)
 	if err != nil || !ok {
 		return
 	}
-	d.srv.Broadcast(ipc.EvUpdate, ipc.Message{ID: id, Chat: chat, Kind: "deleted"})
-	d.pushChat(chat)
+	if notify {
+		d.srv.Broadcast(ipc.EvUpdate, ipc.Message{ID: id, Chat: chat, Kind: "deleted"})
+		d.pushChat(chat)
+	}
 }
 
 // unwrapEvent deixa no evento o conteúdo sem os envelopes.

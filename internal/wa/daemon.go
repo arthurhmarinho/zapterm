@@ -99,6 +99,8 @@ type Daemon struct {
 	connTries       int         // falhas seguidas (o espaço entre tentativas cresce)
 	connDone        bool        // o Run acabou: não agenda mais
 	noAutoReconnect bool        // evento terminal/manual: watchdog e ConnectFailure não reconectam
+
+	sync syncState // progresso de sync offline e histórico (sync.go)
 }
 
 // clientSetup é o gancho dos testes para trocar a rede do cliente logo depois de
@@ -123,7 +125,7 @@ func Run(ctx context.Context, opt Options) error {
 	}
 	defer lock.Close()
 	container, err := sqlstore.New(ctx, "sqlite",
-		"file:"+sessPath+"?_pragma=foreign_keys(1)&_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)", waLogger{log.With("mod", "whatsmeow")})
+		"file:"+sessPath+"?_pragma=foreign_keys(1)&_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)&_pragma=busy_timeout(5000)", waLogger{log.With("mod", "whatsmeow")})
 	if err != nil {
 		return fmt.Errorf("abrindo sessão: %w", err)
 	}
@@ -356,6 +358,7 @@ func (d *Daemon) onEvent(evt any) {
 	case *events.PairSuccess:
 		d.claimOwner(e.ID.User)
 	case *events.Disconnected:
+		d.clearSyncState()
 		if d.paired() { // no pareamento o QR expira e o socket cai: segue "pairing"
 			d.setStatus("offline")
 			d.scheduleDisconnectWatchdog()
@@ -477,20 +480,31 @@ func (d *Daemon) onEvent(evt any) {
 		d.onChatPresence(ctx, e)
 	case *events.Presence:
 		d.onPresence(ctx, e)
+	case *events.OfflineSyncPreview:
+		if e.Total > 0 {
+			d.startOfflineSync(e.Total)
+		}
 	case *events.OfflineSyncCompleted:
-		d.log.Info("mensagens offline recebidas", "count", e.Count)
+		d.finishOfflineSync(e.Count, false)
 	}
 }
 
 // onMessage devolve false quando a mensagem devia ser gravada e o banco falhou:
 // quem recebe do WhatsApp então não confirma, para ela chegar de novo.
 func (d *Daemon) onMessage(ctx context.Context, e *events.Message, live bool) (saved bool) {
+	return d.onMessageIn(ctx, d.st, e, live, nil)
+}
+
+func (d *Daemon) onMessageIn(ctx context.Context, st *store.Store, e *events.Message, live bool, cache *historyCache) (saved bool) {
+	if live {
+		d.noteOfflineItem()
+	}
 	isStatus := isStatusJID(e.Info.Chat)
 	unwrapEvent(e)
-	chat := d.normalize(ctx, e.Info.Chat)
+	chat := d.normCached(ctx, cache, e.Info.Chat)
 	if d.onEphemeralSetting(ctx, e) || d.onPollVote(ctx, e) || d.onEventResponse(ctx, e) || d.onPinMessage(ctx, e) ||
 		d.onKeepInChat(ctx, e) || d.onChange(ctx, e, live) { // edição, remoção ou reação: muda outra mensagem
-		d.dropPending(chat.String(), e.Info.ID)
+		d.dropPendingIn(st, chat.String(), e.Info.ID, cache == nil)
 		return true
 	}
 	kind, text := describe(e.Message)
@@ -498,15 +512,15 @@ func (d *Daemon) onMessage(ctx context.Context, e *events.Message, live bool) (s
 		kind = "" // conversa individual: a linha sai dos eventos da chamada
 	}
 	if kind == "" {
-		d.dropPending(chat.String(), e.Info.ID)
+		d.dropPendingIn(st, chat.String(), e.Info.ID, cache == nil)
 		return true
 	}
-	sender := d.normalize(ctx, e.Info.Sender)
+	sender := d.normCached(ctx, cache, e.Info.Sender)
 	m := ipc.Message{
 		ID:         e.Info.ID,
 		Chat:       chat.String(),
 		Sender:     sender.String(),
-		SenderName: d.contactName(ctx, sender, e.Info.PushName),
+		SenderName: d.contactNameCached(ctx, cache, sender, e.Info.PushName),
 		FromMe:     e.Info.IsFromMe,
 		TS:         e.Info.Timestamp.UnixMilli(),
 		Kind:       kind,
@@ -522,7 +536,7 @@ func (d *Daemon) onMessage(ctx context.Context, e *events.Message, live bool) (s
 	}
 	if m.Quote != nil && m.Quote.Sender != "" {
 		if q, err := types.ParseJID(m.Quote.Sender); err == nil {
-			m.Quote.Sender = d.normalize(ctx, q).String()
+			m.Quote.Sender = d.normCached(ctx, cache, q).String()
 		}
 	}
 	raw, err := proto.Marshal(e.Message)
@@ -536,41 +550,58 @@ func (d *Daemon) onMessage(ctx context.Context, e *events.Message, live bool) (s
 	}
 	isGroup := chat.Server == types.GroupServer
 	if from := e.Info.Chat.ToNonAD(); from != chat {
-		d.dropPending(from.String(), m.ID) // a linha ficou pelo LID, antes de o número ser conhecido
+		d.dropPendingIn(st, from.String(), m.ID, cache == nil) // a linha ficou pelo LID, antes de o número ser conhecido
 	}
-	if !isStatus && d.fillPending(ctx, m, raw) {
+	if !isStatus && d.fillPendingIn(ctx, st, m, raw, cache == nil) {
+		if cache != nil {
+			cache.postOps = append(cache.postOps, pendingHistoryOp{chat: m.Chat, id: m.ID})
+		}
 		return true // era esperada: já contou e notificou
 	}
-	isNew, err := d.st.SaveMessage(m, raw, isGroup, live && !m.FromMe)
+	isNew, err := st.SaveMessage(m, raw, isGroup, live && !m.FromMe)
 	if err != nil {
 		d.log.Error("gravando mensagem", "err", err)
 		return false
 	}
 	if !isNew && historyEdit(e) {
-		// Edição vinda do histórico (do seu celular): o whatsmeow a entrega
-		// como mensagem com o ID do alvo.
-		d.changeMu.Lock()
-		if now, oldRaw, err := d.st.Message(m.Chat, m.ID); err == nil && !ownLine(now) {
-			d.applyEdit(now, oldRaw, e.Message, e.Info.Timestamp, live)
+		if cache != nil {
+			cache.postOps = append(cache.postOps, pendingHistoryOp{chat: m.Chat, id: m.ID, editEvt: e})
+		} else {
+			// Edição vinda do histórico (do seu celular): o whatsmeow a entrega
+			// como mensagem com o ID do alvo.
+			d.changeMu.Lock()
+			if now, oldRaw, err := st.Message(m.Chat, m.ID); err == nil && !ownLine(now) {
+				d.applyEdit(now, oldRaw, e.Message, e.Info.Timestamp, live)
+			}
+			d.changeMu.Unlock()
 		}
-		d.changeMu.Unlock()
 	}
-	if isNew && d.applyPending(ctx, m.Chat, m.ID) {
-		// Já tinha sido editada ou apagada antes de chegar.
-		if now, nowRaw, err := d.st.Message(m.Chat, m.ID); err == nil {
-			now.SenderName, m, raw = m.SenderName, now, nowRaw
+	if isNew {
+		if cache != nil {
+			cache.postOps = append(cache.postOps, pendingHistoryOp{chat: m.Chat, id: m.ID})
+		} else if d.applyPending(ctx, m.Chat, m.ID) {
+			// Já tinha sido editada ou apagada antes de chegar.
+			if now, nowRaw, err := st.Message(m.Chat, m.ID); err == nil {
+				now.SenderName, m, raw = m.SenderName, now, nowRaw
+			}
 		}
 	}
 	if e.Info.ServerID != 0 {
-		_ = d.st.SetServerID(m.Chat, m.ID, int(e.Info.ServerID)) // canal: reagir e marcar visto
+		_ = st.SetServerID(m.Chat, m.ID, int(e.Info.ServerID)) // canal: reagir e marcar visto
 	}
 	if isStatus {
-		if live && isNew {
+		if live && isNew && !d.inOfflineBulk() {
 			d.pushStatuses()
 		}
 		return true // status: sem notificação nem lista; a tela de status lê do banco
 	}
 	if !live || !isNew {
+		return true
+	}
+	if d.inOfflineBulk() {
+		if secs := int(contextInfo(e.Message).GetExpiration()); secs > 0 && !m.FromMe {
+			d.setChatEphemeral(m.Chat, secs)
+		}
 		return true
 	}
 	// Quem manda numa conversa temporária manda com o prazo dela: serve para
@@ -609,61 +640,84 @@ func (d *Daemon) onHistory(ctx context.Context, e *events.HistorySync) {
 	convs := e.Data.GetConversations()
 	n := 0
 	onDemand := e.Data.GetSyncType() == waHistorySync.HistorySync_ON_DEMAND
+	cache := newHistoryCache()
+	d.updateHistorySync(int(e.Data.GetProgress()))
+
 	for _, c := range convs {
 		jid, err := types.ParseJID(c.GetID())
 		if err != nil {
 			continue
 		}
-		jid = d.normalize(ctx, jid)
+		jid = d.normCached(ctx, cache, jid)
 		isGroup := jid.Server == types.GroupServer
 		ts := int64(c.GetConversationTimestamp()) * 1000
-		if onDemand {
-			// Resposta a um pedido nosso (refetch): só as mensagens
-			// interessam; a conversa (não lidas, nome) fica como está.
-			for _, hm := range c.GetMessages() {
-				if evt, err := d.cli.ParseWebMessage(jid, hm.GetMessage()); err == nil {
-					d.onMessage(ctx, evt, false)
-					d.historyPolls(ctx, jid, hm.GetMessage())
-					d.historyRSVPs(ctx, jid, hm.GetMessage())
+		msgs := c.GetMessages()
+		batchSize := max(1, historyBatchSize)
+		for i := 0; i < len(msgs) || (i == 0 && !onDemand); i += batchSize {
+			end := min(len(msgs), i+batchSize)
+			chunk := msgs[i:end]
+			first := i == 0
+			err := d.st.WithTx(func(tx *store.Store) error {
+				if !onDemand && first {
+					if err := tx.UpsertChat(jid.String(), c.GetName(), isGroup, ts, int(c.GetUnreadCount())); err != nil {
+						d.log.Error("history: chat", "err", err)
+						return err
+					}
+					if c.LimitSharing != nil {
+						_, _ = tx.SetRestricted(jid.String(), c.GetLimitSharing())
+					}
+					// Só com o campo presente: pedaços parciais do histórico vêm sem ele
+					// e não podem zerar um prazo conhecido.
+					if c.GetEphemeralExpiration() > 0 || c.GetEphemeralSettingTimestamp() > 0 {
+						if _, err := tx.SetEphemeral(jid.String(), int(c.GetEphemeralExpiration())); err != nil {
+							d.log.Warn("history: prazo de temporárias", "err", err)
+						}
+					}
+				}
+				for _, hm := range chunk {
+					evt, err := d.cli.ParseWebMessage(jid, hm.GetMessage())
+					if err != nil {
+						continue
+					}
+					d.onMessageIn(ctx, tx, evt, false, cache)
+					if !onDemand {
+						d.historyReactions(ctx, tx, cache, jid, hm.GetMessage())
+					}
+					d.historyPolls(ctx, tx, cache, jid, hm.GetMessage())
+					d.historyRSVPs(ctx, tx, cache, jid, hm.GetMessage())
+					if !onDemand {
+						if hm.GetMessage().GetStarred() {
+							_, _ = tx.SetStarred(jid.String(), evt.Info.ID, true)
+						}
+						if evt.Info.IsFromMe {
+							d.historyReceipts(ctx, tx, cache, jid.String(), evt.Info.ID, hm.GetMessage().GetUserReceipt())
+							if st := historyStatus(hm.GetMessage().GetStatus()); st > 0 {
+								_ = tx.SetStatus(jid.String(), []string{evt.Info.ID}, st)
+							}
+						}
+					}
 					n++
 				}
-			}
-			continue
-		}
-		if err := d.st.UpsertChat(jid.String(), c.GetName(), isGroup, ts, int(c.GetUnreadCount())); err != nil {
-			d.log.Error("history: chat", "err", err)
-			continue
-		}
-		if c.LimitSharing != nil {
-			_, _ = d.st.SetRestricted(jid.String(), c.GetLimitSharing())
-		}
-		// Só com o campo presente: pedaços parciais do histórico vêm sem ele
-		// e não podem zerar um prazo conhecido.
-		if c.GetEphemeralExpiration() > 0 || c.GetEphemeralSettingTimestamp() > 0 {
-			if _, err := d.st.SetEphemeral(jid.String(), int(c.GetEphemeralExpiration())); err != nil {
-				d.log.Warn("history: prazo de temporárias", "err", err)
-			}
-		}
-		for _, hm := range c.GetMessages() {
-			evt, err := d.cli.ParseWebMessage(jid, hm.GetMessage())
+				return nil
+			})
 			if err != nil {
-				continue
+				break
 			}
-			d.onMessage(ctx, evt, false)
-			d.historyReactions(ctx, jid, hm.GetMessage())
-			d.historyPolls(ctx, jid, hm.GetMessage())
-			d.historyRSVPs(ctx, jid, hm.GetMessage())
-			if hm.GetMessage().GetStarred() {
-				_, _ = d.st.SetStarred(jid.String(), evt.Info.ID, true)
+			if len(msgs) == 0 {
+				break
 			}
-			if evt.Info.IsFromMe {
-				d.historyReceipts(ctx, jid.String(), evt.Info.ID, hm.GetMessage().GetUserReceipt())
-				if st := historyStatus(hm.GetMessage().GetStatus()); st > 0 {
-					_ = d.st.SetStatus(jid.String(), []string{evt.Info.ID}, st)
-				}
-			}
-			n++
 		}
+	}
+	for _, op := range cache.postOps {
+		if op.editEvt != nil {
+			d.changeMu.Lock()
+			if now, oldRaw, err := d.st.Message(op.chat, op.id); err == nil && !ownLine(now) {
+				d.applyEdit(now, oldRaw, op.editEvt.Message, op.editEvt.Info.Timestamp, false)
+			}
+			d.changeMu.Unlock()
+			continue
+		}
+		d.applyPending(ctx, op.chat, op.id)
 	}
 	d.log.Info("history sync", "tipo", e.Data.GetSyncType().String(),
 		"progresso", e.Data.GetProgress(), "chats", len(convs), "mensagens", n)

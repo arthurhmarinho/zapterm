@@ -12,6 +12,7 @@ import (
 	"go.mau.fi/whatsmeow/types/events"
 
 	"github.com/arthurhmarinho/zapterm/internal/ipc"
+	"github.com/arthurhmarinho/zapterm/internal/store"
 )
 
 // onChange trata as mensagens que mudam outra mensagem em vez de aparecer
@@ -87,7 +88,7 @@ func (d *Daemon) applyUpdate(chat, id, kind, text string, edited, live bool) {
 
 // historyReactions grava as reações que vêm junto de cada mensagem no
 // history sync.
-func (d *Daemon) historyReactions(ctx context.Context, chat types.JID, wm *waWeb.WebMessageInfo) {
+func (d *Daemon) historyReactions(ctx context.Context, st *store.Store, cache *historyCache, chat types.JID, wm *waWeb.WebMessageInfo) {
 	msgID := wm.GetKey().GetID()
 	for _, r := range wm.GetReactions() {
 		sender := chat.String()
@@ -96,10 +97,10 @@ func (d *Daemon) historyReactions(ctx context.Context, chat types.JID, wm *waWeb
 			sender = d.me()
 		case r.GetKey().GetParticipant() != "":
 			if j, err := types.ParseJID(r.GetKey().GetParticipant()); err == nil {
-				sender = d.normalize(ctx, j).String()
+				sender = d.normCached(ctx, cache, j).String()
 			}
 		}
-		_ = d.st.SetReaction(chat.String(), msgID, sender, r.GetText(), r.GetSenderTimestampMS())
+		_ = st.SetReaction(chat.String(), msgID, sender, r.GetText(), r.GetSenderTimestampMS())
 	}
 }
 

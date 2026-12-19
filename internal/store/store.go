@@ -174,15 +174,64 @@ func migrate(db *sql.DB) error {
 	return nil
 }
 
+type sqlExecer interface {
+	Exec(query string, args ...any) (sql.Result, error)
+	Query(query string, args ...any) (*sql.Rows, error)
+	QueryRow(query string, args ...any) *sql.Row
+}
+
 type Store struct {
 	db   *sql.DB
+	tx   *sql.Tx
 	path string
 }
 
+func (s *Store) q() sqlExecer {
+	if s.tx != nil {
+		return s.tx
+	}
+	return s.db
+}
+
+func (s *Store) beginTx() (tx *sql.Tx, commit func() error, rollback func(), err error) {
+	if s.tx != nil {
+		return s.tx, func() error { return nil }, func() {}, nil
+	}
+	tx, err = s.db.Begin()
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	return tx, tx.Commit, func() { _ = tx.Rollback() }, nil
+}
+
+// WithTx executa fn dentro de uma única transação de escrita. Se já estiver em
+// uma transação, reaproveita a atual sem abrir transação aninhada.
+func (s *Store) WithTx(fn func(tx *Store) error) error {
+	if s.tx != nil {
+		return fn(s)
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if tx != nil {
+			_ = tx.Rollback()
+		}
+	}()
+	if err := fn(&Store{db: s.db, tx: tx, path: s.path}); err != nil {
+		return err
+	}
+	err = tx.Commit()
+	tx = nil
+	return err
+}
+
 func Open(path string) (*Store, error) {
-	// WAL deixa a TUI futura ler enquanto o daemon escreve; busy_timeout evita
-	// "database is locked" em rajadas de history sync.
-	db, err := sql.Open("sqlite", "file:"+path+"?_pragma=foreign_keys(1)&_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)")
+	// WAL deixa a TUI ler enquanto o daemon escreve; synchronous=NORMAL é seguro
+	// em WAL e evita fsync a cada transação; busy_timeout evita "database is
+	// locked" em rajadas de history sync.
+	db, err := sql.Open("sqlite", "file:"+path+"?_pragma=foreign_keys(1)&_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)&_pragma=busy_timeout(5000)")
 	if err != nil {
 		return nil, err
 	}
@@ -263,11 +312,11 @@ func (s *Store) SwitchOwner(user string) (string, error) {
 // incUnread conta como não lida; só vale para mensagem ao vivo de terceiros.
 // Devolve true se a mensagem era nova.
 func (s *Store) SaveMessage(m ipc.Message, raw []byte, isGroup, incUnread bool) (bool, error) {
-	tx, err := s.db.Begin()
+	tx, commit, rollback, err := s.beginTx()
 	if err != nil {
 		return false, err
 	}
-	defer tx.Rollback()
+	defer rollback()
 
 	var q ipc.Quote
 	if m.Quote != nil {
@@ -291,12 +340,12 @@ func (s *Store) SaveMessage(m ipc.Message, raw []byte, isGroup, incUnread bool) 
 				return false, err
 			}
 		}
-		return false, tx.Commit()
+		return false, commit()
 	}
 
 	if m.Chat == StatusChat || m.Kind == ipc.KindSystem {
 		// Status não cria conversa; linha de sistema não sobe a dela.
-		return true, tx.Commit()
+		return true, commit()
 	}
 	unread := 0
 	if incUnread {
@@ -315,7 +364,7 @@ func (s *Store) SaveMessage(m ipc.Message, raw []byte, isGroup, incUnread bool) 
 	if err != nil {
 		return false, err
 	}
-	return true, tx.Commit()
+	return true, commit()
 }
 
 // ReplacePending põe a mensagem no lugar da linha "aguardando" de mesmo ID,
@@ -326,11 +375,11 @@ func (s *Store) ReplacePending(m ipc.Message, raw []byte) (bool, error) {
 	if m.Kind == ipc.KindWaiting {
 		return false, nil
 	}
-	tx, err := s.db.Begin()
+	tx, commit, rollback, err := s.beginTx()
 	if err != nil {
 		return false, err
 	}
-	defer tx.Rollback()
+	defer rollback()
 	var q ipc.Quote
 	if m.Quote != nil {
 		q = *m.Quote
@@ -355,17 +404,17 @@ func (s *Store) ReplacePending(m ipc.Message, raw []byte) (bool, error) {
 			return false, err
 		}
 	}
-	return true, tx.Commit()
+	return true, commit()
 }
 
 // DropPending tira a linha "aguardando" (a retransmissão não era conteúdo),
 // com a não lida que ela contou e a prévia.
 func (s *Store) DropPending(chat, id string) (bool, error) {
-	tx, err := s.db.Begin()
+	tx, commit, rollback, err := s.beginTx()
 	if err != nil {
 		return false, err
 	}
-	defer tx.Rollback()
+	defer rollback()
 	var fromMe bool
 	err = tx.QueryRow(`SELECT from_me FROM messages WHERE chat = ? AND id = ? AND kind = 'waiting'`, chat, id).Scan(&fromMe)
 	if err == sql.ErrNoRows {
@@ -395,7 +444,7 @@ func (s *Store) DropPending(chat, id string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	return true, tx.Commit()
+	return true, commit()
 }
 
 // UpsertChat registra nome e não lidas vindos do history sync.
@@ -403,7 +452,7 @@ func (s *Store) UpsertChat(jid, name string, isGroup bool, lastTS int64, unread 
 	if jid == StatusChat {
 		return nil
 	}
-	_, err := s.db.Exec(`INSERT INTO chats (jid, name, is_group, last_ts, unread)
+	_, err := s.q().Exec(`INSERT INTO chats (jid, name, is_group, last_ts, unread)
 		VALUES (?, ?, ?, ?, ?)
 		ON CONFLICT (jid) DO UPDATE SET
 			name     = CASE WHEN excluded.name != '' THEN excluded.name ELSE chats.name END,
@@ -500,7 +549,7 @@ var galleryWhere = map[string]string{
 // SetPollVote grava o voto de voter (vale o mais recente). hashes vazio =
 // tirou o voto.
 func (s *Store) SetPollVote(chat, pollID, voter string, hashes []string, ts int64) (bool, error) {
-	res, err := s.db.Exec(`INSERT INTO poll_votes (chat, poll_id, voter, options, ts) VALUES (?, ?, ?, ?, ?)
+	res, err := s.q().Exec(`INSERT INTO poll_votes (chat, poll_id, voter, options, ts) VALUES (?, ?, ?, ?, ?)
 		ON CONFLICT (chat, poll_id, voter) DO UPDATE SET options = excluded.options, ts = excluded.ts
 		WHERE excluded.ts >= poll_votes.ts`, chat, pollID, voter, strings.Join(hashes, ","), ts)
 	if err != nil {
@@ -543,10 +592,36 @@ func (s *Store) AddReceipt(chat, msgID, user string, status int, ts int64) error
 	if col == "" || ts <= 0 {
 		return nil
 	}
-	_, err := s.db.Exec(`INSERT INTO receipts (chat, msg_id, user, `+col+`) VALUES (?, ?, ?, ?)
+	_, err := s.q().Exec(`INSERT INTO receipts (chat, msg_id, user, `+col+`) VALUES (?, ?, ?, ?)
 		ON CONFLICT (chat, msg_id, user) DO UPDATE SET `+col+` = excluded.`+col+`
 		WHERE receipts.`+col+` = 0`, chat, msgID, user, ts)
 	return err
+}
+
+// AddReceipts grava recibos de várias mensagens na mesma transação.
+func (s *Store) AddReceipts(chat string, ids []string, user string, status int, ts int64) error {
+	col := map[int]string{2: "delivered", 3: "read", 4: "played"}[status]
+	if col == "" || ts <= 0 || len(ids) == 0 {
+		return nil
+	}
+	tx, commit, rollback, err := s.beginTx()
+	if err != nil {
+		return err
+	}
+	defer rollback()
+	stmt, err := tx.Prepare(`INSERT INTO receipts (chat, msg_id, user, ` + col + `) VALUES (?, ?, ?, ?)
+		ON CONFLICT (chat, msg_id, user) DO UPDATE SET ` + col + ` = excluded.` + col + `
+		WHERE receipts.` + col + ` = 0`)
+	if err != nil {
+		return err
+	}
+	defer stmt.Close()
+	for _, id := range ids {
+		if _, err := stmt.Exec(chat, id, user, ts); err != nil {
+			return err
+		}
+	}
+	return commit()
 }
 
 func (s *Store) Receipts(chat, msgID string) ([]Receipt, error) {
@@ -586,7 +661,7 @@ func (s *Store) ReactionsBy(chat, msgID string) ([][2]string, error) {
 
 // SetServerID guarda o ID de servidor de uma mensagem de canal.
 func (s *Store) SetServerID(chat, id string, serverID int) error {
-	_, err := s.db.Exec(`UPDATE messages SET server_id = ? WHERE chat = ? AND id = ? AND server_id = 0`, serverID, chat, id)
+	_, err := s.q().Exec(`UPDATE messages SET server_id = ? WHERE chat = ? AND id = ? AND server_id = 0`, serverID, chat, id)
 	return err
 }
 
@@ -604,7 +679,7 @@ func (s *Store) ServerIDs(chat string, ids []string) (map[string]int, error) {
 
 // SetRestricted marca a conversa como restrita (ou não).
 func (s *Store) SetRestricted(jid string, on bool) (bool, error) {
-	res, err := s.db.Exec(`UPDATE chats SET restricted = ? WHERE jid = ? AND restricted != ?`, on, jid, on)
+	res, err := s.q().Exec(`UPDATE chats SET restricted = ? WHERE jid = ? AND restricted != ?`, on, jid, on)
 	if err != nil {
 		return false, err
 	}
@@ -624,7 +699,7 @@ func (s *Store) SetKept(chat, id string, kept bool) (bool, error) {
 
 // SetStarred marca ou desmarca a estrela; true se mudou.
 func (s *Store) SetStarred(chat, id string, starred bool) (bool, error) {
-	res, err := s.db.Exec(`UPDATE messages SET starred = ? WHERE chat = ? AND id = ? AND starred != ?`,
+	res, err := s.q().Exec(`UPDATE messages SET starred = ? WHERE chat = ? AND id = ? AND starred != ?`,
 		starred, chat, id, starred)
 	if err != nil {
 		return false, err
@@ -1045,7 +1120,7 @@ func (s *Store) RecentStickers(limit int) ([][3]any, error) {
 // sync antigo).
 func (s *Store) Message(chat, id string) (ipc.Message, []byte, error) {
 	var raw []byte
-	row := s.db.QueryRow(`SELECT `+msgCols+`, raw FROM messages WHERE chat = ? AND id = ?`, chat, id)
+	row := s.q().QueryRow(`SELECT `+msgCols+`, raw FROM messages WHERE chat = ? AND id = ?`, chat, id)
 	var m ipc.Message
 	var q ipc.Quote
 	err := row.Scan(&m.ID, &m.Chat, &m.Sender, &m.SenderName, &m.FromMe, &m.TS, &m.Kind, &m.Text, &q.ID, &q.Sender, &q.Text, &m.HasRaw, &m.Edited, &m.Status, &m.Starred, &m.Expires, &m.Kept, &raw)
@@ -1174,7 +1249,7 @@ func (s *Store) SetEphemeral(jid string, secs int) (bool, error) {
 	if jid == StatusChat {
 		return false, nil
 	}
-	res, err := s.db.Exec(`INSERT INTO chats (jid, ephemeral) VALUES (?, ?)
+	res, err := s.q().Exec(`INSERT INTO chats (jid, ephemeral) VALUES (?, ?)
 		ON CONFLICT (jid) DO UPDATE SET ephemeral = excluded.ephemeral
 		WHERE chats.ephemeral != excluded.ephemeral`, jid, secs)
 	if err != nil {
@@ -1202,7 +1277,7 @@ func (s *Store) SetStatus(chat string, ids []string, status int) error {
 		marks[i] = "?"
 		args = append(args, id)
 	}
-	_, err := s.db.Exec(`UPDATE messages SET status = MAX(status, ?)
+	_, err := s.q().Exec(`UPDATE messages SET status = MAX(status, ?)
 		WHERE chat = ? AND from_me = 1 AND id IN (`+strings.Join(marks, ",")+`)`, args...)
 	return err
 }
@@ -1351,11 +1426,11 @@ func (s *Store) Favorite(key string) (FavoriteSticker, error) {
 // SetReaction grava (ou, com emoji vazio, remove) a reação de sender.
 func (s *Store) SetReaction(chat, msgID, sender, emoji string, ts int64) error {
 	if emoji == "" {
-		_, err := s.db.Exec(`DELETE FROM reactions WHERE chat = ? AND msg_id = ? AND sender = ?`, chat, msgID, sender)
+		_, err := s.q().Exec(`DELETE FROM reactions WHERE chat = ? AND msg_id = ? AND sender = ?`, chat, msgID, sender)
 		return err
 	}
 	// Mensagem apagada não ganha reação.
-	_, err := s.db.Exec(`INSERT INTO reactions (chat, msg_id, sender, emoji, ts) SELECT ?, ?, ?, ?, ?
+	_, err := s.q().Exec(`INSERT INTO reactions (chat, msg_id, sender, emoji, ts) SELECT ?, ?, ?, ?, ?
 		WHERE NOT EXISTS (SELECT 1 FROM messages WHERE chat = ? AND id = ? AND kind = 'revoked')
 		ON CONFLICT (chat, msg_id, sender) DO UPDATE SET emoji = excluded.emoji, ts = excluded.ts
 		WHERE excluded.ts >= reactions.ts`, chat, msgID, sender, emoji, ts, chat, msgID)
