@@ -390,8 +390,12 @@ func (r msgRenderer) bubble(m ipc.Message, maxW int, showName, selected bool) st
 		if c := stripTag(m.Text); c != "" {
 			text += "\n" + c
 		}
+	case pic != "" && stickerHasAudio(m):
+		text = r.stickerAudioLine(m)
 	case pic != "":
 		text = stripTag(text)
+	case stickerHasAudio(m):
+		text = sText2.Render(mediaLabel(text)) + "\n" + r.stickerAudioLine(m)
 	case m.Kind != "text" && m.Kind != "other":
 		hint := ""
 		switch {
@@ -432,7 +436,7 @@ func (r msgRenderer) bubble(m ipc.Message, maxW int, showName, selected bool) st
 	if text != "" {
 		// Texto e legenda levam a formatação do WhatsApp; os rótulos de
 		// mídia, áudio e "apagada" já vêm estilizados.
-		if m.Kind == "text" || (pic != "" && !thumb) {
+		if m.Kind == "text" || (pic != "" && !thumb && !stickerHasAudio(m)) {
 			lines = append(lines, formatText(text, inner, sText))
 		} else {
 			lines = append(lines, ansi.Wrap(text, inner, " "))
@@ -596,6 +600,23 @@ func previewLabel(s string) string {
 		return s[:i+2] + mediaLabel(s[i+2:])
 	}
 	return mediaLabel(s)
+}
+
+// stickerHasAudio informa se a mensagem é uma figurinha com áudio.
+func stickerHasAudio(m ipc.Message) bool {
+	return m.Kind == "sticker" && ((m.Media != nil && m.Media.AudioPath != "") || m.Text == "[figurinha com áudio]")
+}
+
+// stickerAudioLine desenha o controle compacto de som abaixo da figurinha.
+func (r msgRenderer) stickerAudioLine(m ipc.Message) string {
+	switch {
+	case m.ID == r.playID:
+		return sGreen.Bold(true).Render(icons.soundOn + " tocando")
+	case m.Media == nil || m.Media.AudioPath == "":
+		return sText2.Render(icons.soundOff + " som · ctrl+o")
+	default:
+		return sText2.Render(icons.soundOff + " som")
+	}
 }
 
 // audioLine: o player dentro do balão. Parado: ▶ e a duração; tocando:

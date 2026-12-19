@@ -374,15 +374,15 @@ func (m *model) fetchStatus(it ipc.Message, open bool) tea.Cmd {
 	}
 }
 
-func (m *model) onStatusMedia(msg statusMediaMsg) {
+func (m *model) onStatusMedia(msg statusMediaMsg) tea.Cmd {
 	s := m.stories
 	if s == nil {
-		return
+		return nil
 	}
 	delete(s.fetching, msg.id)
 	if msg.err != nil {
 		s.failed[msg.id] = msg.err.Error()
-		return
+		return nil
 	}
 	for gi := range s.groups {
 		for i := range s.groups[gi].items {
@@ -398,10 +398,9 @@ func (m *model) onStatusMedia(msg statusMediaMsg) {
 	}
 	if msg.open {
 		m.flash = ""
-		if err := openExternal(msg.md.Path); err != nil {
-			m.setFlash("abrir: " + err.Error())
-		}
+		return m.openFile(msg.md.Path)
 	}
+	return nil
 }
 
 // openStatusMedia (ctrl+o): foto, vídeo ou áudio no programa externo,
@@ -420,10 +419,7 @@ func (m *model) openStatusMedia() tea.Cmd {
 		return nil
 	}
 	if it.Media != nil {
-		if err := openExternal(it.Media.Path); err != nil {
-			m.setFlash("abrir: " + err.Error())
-		}
-		return nil
+		return m.openFile(it.Media.Path)
 	}
 	if !it.HasRaw {
 		m.setFlash("esse status não dá para baixar por aqui; veja no celular")

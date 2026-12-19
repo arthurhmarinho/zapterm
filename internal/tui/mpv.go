@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 )
@@ -23,6 +24,57 @@ type mpvCtl struct {
 }
 
 var hasMPV = sync.OnceValue(func() bool { _, err := exec.LookPath("mpv"); return err == nil })
+
+var mpvVOs = sync.OnceValue(func() map[string]bool {
+	out, err := exec.Command("mpv", "--vo=help").Output()
+	if err != nil {
+		return nil
+	}
+	vos := map[string]bool{}
+	for _, line := range strings.Split(string(out), "\n") {
+		if fields := strings.Fields(line); len(fields) > 0 && fields[0] != "Available" {
+			vos[fields[0]] = true
+		}
+	}
+	return vos
+})
+
+func mpvHasKittyVO() bool { return mpvVOs()["kitty"] }
+func mpvHasTctVO() bool   { return mpvVOs()["tct"] }
+
+// mpvVideoCommand monta o comando para reproduzir vídeo na mesma janela do
+// terminal, mantendo os controles interativos padrão do mpv (espaço, setas, q).
+func mpvVideoCommand(path string, kitty bool) *exec.Cmd {
+	args := []string{"--no-config", "--keep-open=no"}
+	if kitty {
+		args = append(args, "--vo=kitty")
+		if os.Getenv("SSH_CONNECTION") == "" {
+			args = append(args, "--vo-kitty-use-shm=yes")
+		}
+	} else {
+		args = append(args, "--vo=tct")
+	}
+	if os.Getenv("ZAPTERM_AUDIO_NULL") != "" {
+		args = append(args, "--ao=null")
+	}
+	return exec.Command("mpv", append(args, "--", path)...)
+}
+
+// inlineVideoCmd devolve o comando do mpv para tocar o vídeo na mesma janela,
+// ou nil para cair no fallback externo (não-vídeo, [apps] video configurado ou
+// mpv sem suporte a kitty/tct).
+func inlineVideoCmd(path string, kittyEnabled bool) *exec.Cmd {
+	if fileKind(path) != "video" || configuredApp("video", path) != nil || !hasMPV() {
+		return nil
+	}
+	if kittyEnabled && mpvHasKittyVO() {
+		return mpvVideoCommand(path, true)
+	}
+	if mpvHasTctVO() {
+		return mpvVideoCommand(path, false)
+	}
+	return nil
+}
 
 func mpvSocket() string {
 	dir := os.Getenv("XDG_RUNTIME_DIR")
