@@ -27,16 +27,17 @@ import (
 // que é o que o app espera numa mensagem de voz.
 
 type playback struct {
-	id      string
-	chat    string // conversa do áudio (o mini player mostra fora dela)
-	name    string // quem mandou
-	cmd     *exec.Cmd
-	started time.Time
-	total   int     // segundos
-	ctl     *mpvCtl // nil: tocando pelo gst-launch (sem pausa nem velocidade)
-	pos     float64
-	paused  bool
-	stopped bool // parado por nós: não emenda o próximo
+	id        string
+	chat      string // conversa do áudio (o mini player mostra fora dela)
+	name      string // quem mandou
+	cmd       *exec.Cmd
+	started   time.Time
+	total     int     // segundos
+	ctl       *mpvCtl // nil: tocando pelo gst-launch (sem pausa nem velocidade)
+	pos       float64
+	paused    bool
+	stopped   bool // parado por nós: não emenda o próximo
+	isSticker bool // áudio de figurinha: não emenda o próximo áudio da conversa
 }
 
 // recTo: para onde vai a gravação, decidido quando ela começa.
@@ -186,11 +187,40 @@ func (m *model) seekAudio(secs float64) {
 	m.rerenderKeepingPlace()
 }
 
+// toggleStickerAudio liga ou para o áudio de uma figurinha com som.
+func (m *model) toggleStickerAudio(i int) tea.Cmd {
+	msg := m.msgs[i]
+	if m.play != nil && m.play.id == msg.ID {
+		m.stopPlay()
+		m.rerenderKeepingPlace()
+		return nil
+	}
+	if msg.Media == nil || msg.Media.AudioPath == "" {
+		if !msg.HasRaw {
+			return m.refetchOld(msg)
+		}
+		m.setFlash("baixando áudio…")
+		chat, id := m.active, msg.ID
+		var md ipc.Media
+		return m.call(ipc.Request{Op: ipc.OpMedia, Chat: chat, Msg: id}, &md,
+			func() tea.Msg { return mediaMsg{chat: chat, id: id, media: &md, play: true} })
+	}
+	return m.startStickerAudio(msg.Media.AudioPath, msg.ID)
+}
+
 func (m *model) startPlay(path, id string, total int) tea.Cmd {
-	m.stopPlay()
 	if m.audioSpeed == 0 {
 		m.audioSpeed = 1
 	}
+	return m.startPlayOpts(path, id, total, m.audioSpeed, false)
+}
+
+func (m *model) startStickerAudio(path, id string) tea.Cmd {
+	return m.startPlayOpts(path, id, 0, 1, true)
+}
+
+func (m *model) startPlayOpts(path, id string, total int, speed float64, isSticker bool) tea.Cmd {
+	m.stopPlay()
 	// mpv, se houver: pausa, velocidade e avançar/voltar. Sem ele, o
 	// gst-launch só toca do começo ao fim.
 	var cmd *exec.Cmd
@@ -198,7 +228,7 @@ func (m *model) startPlay(path, id string, total int) tea.Cmd {
 	if hasMPV() {
 		sock = mpvSocket()
 		os.Remove(sock)
-		cmd = mpvCommand(path, sock, m.audioSpeed)
+		cmd = mpvCommand(path, sock, speed)
 	} else {
 		u := url.URL{Scheme: "file", Path: path}
 		cmd = exec.Command("gst-launch-1.0", "-q", "playbin", "uri="+u.String())
@@ -208,7 +238,7 @@ func (m *model) startPlay(path, id string, total int) tea.Cmd {
 		m.setFlash("não deu para tocar: " + err.Error())
 		return nil
 	}
-	p := &playback{id: id, chat: m.active, name: m.audioSender(id), cmd: cmd, started: time.Now(), total: total}
+	p := &playback{id: id, chat: m.active, name: m.audioSender(id), cmd: cmd, started: time.Now(), total: total, isSticker: isSticker}
 	if sock != "" {
 		if ctl, err := dialMPV(sock); err == nil {
 			p.ctl = ctl
@@ -584,7 +614,7 @@ func (m *model) onAudioMsg(msg tea.Msg) (tea.Cmd, bool) {
 		m.play = nil
 		m.rerenderKeepingPlace()
 		// Acabou sozinho: emenda o áudio seguinte da conversa, como no app.
-		if p.chat == m.active {
+		if !p.isSticker && p.chat == m.active {
 			for i, x := range m.msgs {
 				if x.ID == p.id && i+1 < len(m.msgs) && m.msgs[i+1].Kind == "audio" && !isLocal(m.msgs[i+1]) {
 					return m.toggleAudio(i + 1), true

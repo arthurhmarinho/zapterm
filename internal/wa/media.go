@@ -64,7 +64,10 @@ func cachedMedia(id string) *ipc.Media {
 	}
 	md := &ipc.Media{}
 	for _, p := range matches {
+		suffix := strings.TrimPrefix(p, base)
 		switch {
+		case strings.HasPrefix(suffix, ".audio."):
+			md.AudioPath = p
 		case strings.HasSuffix(p, ".preview.png"):
 			md.Preview = p
 		case strings.HasSuffix(p, ".thumb.png"):
@@ -87,6 +90,22 @@ func cachedMedia(id string) *ipc.Media {
 	return md
 }
 
+// downloadStickerAudio baixa e grava o áudio embutido de uma figurinha com
+// som. Falha sem interromper o retorno da figurinha visual.
+func (d *Daemon) downloadStickerAudio(ctx context.Context, id, base string, aud *waE2E.AudioMessage) string {
+	data, err := d.cli.Download(ctx, aud)
+	if err != nil {
+		d.log.Warn("áudio da figurinha", "id", id, "err", err)
+		return ""
+	}
+	audioPath := base + ".audio" + extFor(aud.GetMimetype(), "")
+	if err := os.WriteFile(audioPath, data, 0o600); err != nil {
+		d.log.Warn("áudio da figurinha", "id", id, "err", err)
+		return ""
+	}
+	return audioPath
+}
+
 // downloadMedia baixa (ou pega do cache) a mídia de uma mensagem. Só
 // funciona para mensagens com o protobuf original guardado.
 func (d *Daemon) downloadMedia(ctx context.Context, chat, id string) (*ipc.Media, error) {
@@ -96,6 +115,19 @@ func (d *Daemon) downloadMedia(ctx context.Context, chat, id string) (*ipc.Media
 		if md.Preview == "" && strings.HasSuffix(md.Path, ".webp") {
 			if data, err := os.ReadFile(md.Path); err == nil {
 				d.animPreview(id, data, md)
+			}
+		}
+		// Figurinha com áudio baixada antes deste recurso: busca só o áudio.
+		if md.AudioPath == "" && strings.HasSuffix(md.Path, ".webp") {
+			if _, raw, err := d.st.Message(chat, id); err == nil && len(raw) > 0 {
+				var msg waE2E.Message
+				if proto.Unmarshal(raw, &msg) == nil {
+					if st := unwrapContent(&msg).GetStickerMessage(); st != nil && st.GetAudioMessage() != nil {
+						if base, err := mediaBase(id); err == nil {
+							md.AudioPath = d.downloadStickerAudio(ctx, id, base, st.GetAudioMessage())
+						}
+					}
+				}
 			}
 		}
 		return md, nil
@@ -111,28 +143,32 @@ func (d *Daemon) downloadMedia(ctx context.Context, chat, id string) (*ipc.Media
 	if err := proto.Unmarshal(raw, &msg); err != nil {
 		return nil, err
 	}
+	u := unwrapContent(&msg)
+	if u == nil {
+		return nil, errors.New("essa mensagem não tem mídia")
+	}
 
 	var dl whatsmeow.DownloadableMessage
 	var mimeType, fileName string
 	isImage := false
 	switch {
-	case msg.GetImageMessage() != nil:
-		m := msg.GetImageMessage()
+	case u.GetImageMessage() != nil:
+		m := u.GetImageMessage()
 		dl, mimeType, isImage = m, m.GetMimetype(), true
-	case msg.GetStickerMessage() != nil:
-		m := msg.GetStickerMessage()
+	case u.GetStickerMessage() != nil:
+		m := u.GetStickerMessage()
 		dl, mimeType, isImage = m, m.GetMimetype(), true
-	case msg.GetVideoMessage() != nil:
-		m := msg.GetVideoMessage()
+	case u.GetVideoMessage() != nil:
+		m := u.GetVideoMessage()
 		dl, mimeType = m, m.GetMimetype()
-	case msg.GetPtvMessage() != nil:
-		m := msg.GetPtvMessage()
+	case u.GetPtvMessage() != nil:
+		m := u.GetPtvMessage()
 		dl, mimeType = m, m.GetMimetype()
-	case msg.GetAudioMessage() != nil:
-		m := msg.GetAudioMessage()
+	case u.GetAudioMessage() != nil:
+		m := u.GetAudioMessage()
 		dl, mimeType = m, m.GetMimetype()
-	case msg.GetDocumentMessage() != nil:
-		m := msg.GetDocumentMessage()
+	case u.GetDocumentMessage() != nil:
+		m := u.GetDocumentMessage()
 		dl, mimeType, fileName = m, m.GetMimetype(), m.GetFileName()
 	default:
 		return nil, errors.New("essa mensagem não tem mídia")
@@ -154,7 +190,10 @@ func (d *Daemon) downloadMedia(ctx context.Context, chat, id string) (*ipc.Media
 		d.dropMedia(chat, id) // apagada enquanto baixava
 		return nil, errRevoked
 	}
-	if v := msg.GetVideoMessage(); v != nil && v.GetGifPlayback() {
+	if st := u.GetStickerMessage(); st != nil && st.GetAudioMessage() != nil {
+		md.AudioPath = d.downloadStickerAudio(ctx, id, base, st.GetAudioMessage())
+	}
+	if v := u.GetVideoMessage(); v != nil && v.GetGifPlayback() {
 		// GIF do WhatsApp é um MP4 curto: vira quadros para animar no kitty.
 		if err := gifFrames(md.Path, base, md); err != nil {
 			d.log.Warn("quadros do GIF", "id", id, "err", err)
@@ -567,10 +606,14 @@ func (d *Daemon) recentStickers(ctx context.Context) ([]ipc.Sticker, error) {
 	var cands []cand
 	for _, r := range rows {
 		var msg waE2E.Message
-		if proto.Unmarshal(r[2].([]byte), &msg) != nil || msg.GetStickerMessage() == nil {
+		if proto.Unmarshal(r[2].([]byte), &msg) != nil {
 			continue
 		}
-		key := string(msg.GetStickerMessage().GetFileSHA256())
+		st := unwrapContent(&msg).GetStickerMessage()
+		if st == nil {
+			continue
+		}
+		key := string(st.GetFileSHA256())
 		if key == "" || seen[key] {
 			continue
 		}
@@ -640,10 +683,14 @@ func (d *Daemon) stickerSource(ctx context.Context, srcChat, srcID string) (*ipc
 		return nil, nil, nil, err
 	}
 	var orig waE2E.Message
-	if err := proto.Unmarshal(raw, &orig); err != nil || orig.GetStickerMessage() == nil {
+	if err := proto.Unmarshal(raw, &orig); err != nil {
 		return nil, nil, nil, errors.New("a mensagem de origem não é uma figurinha")
 	}
-	return md, data, orig.GetStickerMessage(), nil
+	st := unwrapContent(&orig).GetStickerMessage()
+	if st == nil {
+		return nil, nil, nil, errors.New("a mensagem de origem não é uma figurinha")
+	}
+	return md, data, st, nil
 }
 
 // sendSticker reenvia uma figurinha já vista. Sobe o arquivo de novo em vez

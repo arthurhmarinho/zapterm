@@ -239,11 +239,12 @@ type StickerPage struct {
 // Media é um arquivo de mídia baixado. Preview (PNG reduzido) só existe
 // para imagem e figurinha.
 type Media struct {
-	Path    string `json:"path"`
-	Preview string `json:"preview,omitempty"`
-	Width   int    `json:"width,omitempty"` // da prévia, em pixels
-	Height  int    `json:"height,omitempty"`
-	Mime    string `json:"mime,omitempty"`
+	Path      string `json:"path"`
+	AudioPath string `json:"audio_path,omitempty"` // áudio da figurinha com som, em cache
+	Preview   string `json:"preview,omitempty"`
+	Width     int    `json:"width,omitempty"` // da prévia, em pixels
+	Height    int    `json:"height,omitempty"`
+	Mime      string `json:"mime,omitempty"`
 	// Figurinha animada: quadros PNG (Preview é o primeiro) e a duração
 	// de cada um em ms.
 	Frames []string `json:"frames,omitempty"`

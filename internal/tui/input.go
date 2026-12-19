@@ -37,7 +37,11 @@ func (m *model) onKey(k tea.KeyPressMsg) tea.Cmd {
 	if m.viewing != nil {
 		switch s {
 		case "o":
-			if err := openExternal(m.viewing.media.Path); err != nil {
+			p := m.viewing.media.Path
+			if fileKind(p) == "video" {
+				return m.openFile(p)
+			}
+			if err := openExternal(p); err != nil {
 				m.setFlash("xdg-open: " + err.Error())
 			}
 		case "esc", "enter", "q", "ctrl+o", "ctrl+c", "space":
@@ -680,13 +684,27 @@ func (m *model) onClick(c tea.MouseClickMsg) tea.Cmd {
 	case y >= g.vpY && y < g.vpY+g.vpH:
 		wasChat := m.focus == paneChat
 		m.focus = paneChat
-		i := m.msgAtLine(y - g.vpY + m.vp.YOffset())
+		line := y - g.vpY + m.vp.YOffset()
+		i := m.msgAtLine(line)
 		if i < 0 {
 			return nil
 		}
 		if c.Button == tea.MouseRight {
 			m.setSel(i)
 			return m.openMsgMenu() // botão direito: menu da mensagem
+		}
+		// Clique no controle de som de figurinha com áudio alterna na hora
+		// (linha do ícone + linha do horário, logo acima da borda inferior).
+		if c.Button == tea.MouseLeft && stickerHasAudio(m.msgs[i]) {
+			sp := m.spans[i]
+			bottom := sp[1] - 1 // borda inferior
+			if len(m.msgs[i].Reactions) > 0 {
+				bottom-- // linha de reações abaixo do balão
+			}
+			if line >= bottom-1 && line <= bottom {
+				m.setSel(i)
+				return m.toggleStickerAudio(i)
+			}
 		}
 		// Clique na mensagem já selecionada abre a mídia dela.
 		if wasChat && i == m.sel() {

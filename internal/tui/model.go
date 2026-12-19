@@ -266,6 +266,7 @@ type (
 		auto     bool // download automático (figurinha), sem mexer no aviso
 		play     bool // tocar quando chegar (áudio)
 	}
+	videoDoneMsg struct{ err error }
 	attachMsg    attachment
 	pasteTextMsg string
 	stickersMsg  struct {
@@ -740,8 +741,7 @@ func (m *model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.onStatusErr(msg)
 		return m, nil
 	case statusMediaMsg:
-		m.onStatusMedia(msg)
-		return m, nil
+		return m, m.onStatusMedia(msg)
 	case statusPickedMsg:
 		return m, m.onStatusPicked(msg)
 	case audienceMsg:
@@ -801,6 +801,19 @@ func (m *model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case mediaMsg:
 		return m, m.onMedia(msg)
+
+	case videoDoneMsg:
+		if m.imgs != nil {
+			m.imgs.reset()
+		}
+		m.rerenderKeepingPlace()
+		if msg.err != nil {
+			m.setFlash("mpv: " + msg.err.Error())
+		}
+		if m.imgs != nil {
+			return m, m.imgs.flush()
+		}
+		return m, nil
 
 	case callsMsg:
 		m.onCalls(msg)
@@ -1180,8 +1193,22 @@ func (m *model) setFlash(s string) {
 
 // ---------- mídia ----------
 
+// openFile reproduz vídeos na mesma janela do terminal (via mpv) ou abre o
+// arquivo no programa externo.
+func (m *model) openFile(path string) tea.Cmd {
+	kittyOn := m.imgs != nil && m.imgs.enabled
+	if cmd := inlineVideoCmd(path, kittyOn); cmd != nil {
+		m.stopPlay()
+		return tea.ExecProcess(cmd, func(err error) tea.Msg { return videoDoneMsg{err: err} })
+	}
+	if err := openExternal(path); err != nil {
+		m.setFlash("xdg-open: " + err.Error())
+	}
+	return nil
+}
+
 // openMedia: mídia já baixada abre no programa externo (foto em tela
-// cheia, vídeo, PDF); a não baixada é baixada e, se for imagem no kitty,
+// cheia, vídeo inline, PDF); a não baixada é baixada e, se for imagem no kitty,
 // aparece no balão.
 func (m *model) openMedia(i int) tea.Cmd {
 	if i < 0 || i >= len(m.msgs) {
@@ -1230,6 +1257,9 @@ func (m *model) openMedia(i int) tea.Cmd {
 	if msg.Kind == "audio" {
 		return m.toggleAudio(i)
 	}
+	if stickerHasAudio(msg) {
+		return m.toggleStickerAudio(i)
+	}
 	isPic := msg.Kind == "image" || msg.Kind == "sticker"
 	if msg.Media != nil {
 		// Foto no kitty abre em tela cheia dentro do zapterm; o resto (e
@@ -1238,10 +1268,7 @@ func (m *model) openMedia(i int) tea.Cmd {
 			m.viewing = &viewer{media: msg.Media, caption: stripTag(msg.Text)}
 			return nil
 		}
-		if err := openExternal(msg.Media.Path); err != nil {
-			m.setFlash("xdg-open: " + err.Error())
-		}
-		return nil
+		return m.openFile(msg.Media.Path)
 	}
 	if !msg.HasRaw {
 		return m.refetchOld(msg)
@@ -1339,26 +1366,34 @@ func (m *model) onMedia(msg mediaMsg) tea.Cmd {
 	if !msg.auto {
 		m.flash = ""
 	}
+	var cmds []tea.Cmd
 	if msg.open {
-		if err := openExternal(msg.media.Path); err != nil {
-			m.setFlash("xdg-open: " + err.Error())
+		if cmd := m.openFile(msg.media.Path); cmd != nil {
+			cmds = append(cmds, cmd)
 		}
 	}
 	if msg.chat != m.active {
-		return nil
+		return tea.Batch(cmds...)
 	}
-	var cmd tea.Cmd
 	for i := range m.msgs {
 		if m.msgs[i].ID == msg.id {
 			m.msgs[i].Media = msg.media
 			if msg.play {
-				cmd = m.startPlay(msg.media.Path, msg.id, audioSeconds(m.msgs[i].Text))
+				if m.msgs[i].Kind == "sticker" {
+					if msg.media.AudioPath != "" {
+						if cmd := m.startStickerAudio(msg.media.AudioPath, msg.id); cmd != nil {
+							cmds = append(cmds, cmd)
+						}
+					}
+				} else if cmd := m.startPlay(msg.media.Path, msg.id, audioSeconds(m.msgs[i].Text)); cmd != nil {
+					cmds = append(cmds, cmd)
+				}
 			}
 			m.rerenderKeepingPlace()
 			m.ensureSelVisible()
 		}
 	}
-	return cmd
+	return tea.Batch(cmds...)
 }
 
 // ---------- fotos de perfil ----------

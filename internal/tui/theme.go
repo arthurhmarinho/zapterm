@@ -56,6 +56,7 @@ type iconSet struct {
 	photo, audio, video, doc, sticker, pillL, pillR, check       string
 	play, pause, rec, mic                                        string
 	contact, location, event, poll, link, forward, eye, phone    string
+	soundOn, soundOff                                            string
 }
 
 // plainIcons troca os ícones por texto, para terminais sem Nerd Font.
@@ -64,7 +65,7 @@ var plainIcons = iconSet{search: "/", mute: "(m)", pin: "^", archive: "[A]", bac
 	doc: "[doc]", sticker: "[fig]", pillL: "", pillR: "", check: "v",
 	play: ">", pause: "||", rec: "*", mic: "*",
 	contact: "[contato]", location: "[local]", event: "[evento]", poll: "[enquete]", link: "[link]",
-	forward: ">>", eye: "(1x)", phone: "[tel]"}
+	forward: ">>", eye: "(1x)", phone: "[tel]", soundOn: "[som]", soundOff: "[mudo]"}
 
 var icons = func() iconSet {
 	if os.Getenv("ZAPTERM_NERDFONT") == "0" {
@@ -100,6 +101,8 @@ var icons = func() iconSet {
 		forward:  "\U000f0496", // nf-md-share
 		eye:      "\U000f0208", // nf-md-eye
 		phone:    "\U000f03f2", // nf-md-phone
+		soundOn:  "\U000f057e", // nf-md-volume_high
+		soundOff: "\U000f0581", // nf-md-volume_off
 	}
 }()
 
