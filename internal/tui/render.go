@@ -4,14 +4,13 @@ import (
 	"fmt"
 	"hash/fnv"
 	"image/color"
-	"slices"
 	"strings"
 	"time"
-	"unicode"
 
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 
+	"github.com/arthurhmarinho/zapterm/internal/avatar"
 	"github.com/arthurhmarinho/zapterm/internal/ipc"
 )
 
@@ -111,34 +110,11 @@ func sameDay(a, b time.Time) bool {
 	return ay == by && am == bm && ad == bd
 }
 
-func initials(name string) string {
-	var out []rune
-	for _, w := range strings.Fields(name) {
-		r := []rune(w)
-		i := slices.IndexFunc(r, func(c rune) bool { return unicode.IsLetter(c) || unicode.IsDigit(c) })
-		if i < 0 {
-			continue
-		}
-		c := r[i]
-		if lipgloss.Width(string(c)) != 1 {
-			continue // letra larga (CJK) quebraria o quadrado
-		}
-		out = append(out, []rune(strings.ToUpper(string(c)))...)
-		if len(out) == 2 {
-			break
-		}
-	}
-	if len(out) == 0 {
-		return "?"
-	}
-	return string(out)
-}
-
 // textAvatar é a reserva sem kitty: bloco cols×rows na cor do chat com as
 // iniciais no meio.
 func textAvatar(jid, name string, cols, rows int) string {
 	st := lipgloss.NewStyle().Background(senderColor(jid)).Foreground(cBgList).Bold(true)
-	ini := initials(name)
+	ini := avatar.Initials(name)
 	var lines []string
 	for r := range rows {
 		l := strings.Repeat(" ", cols)

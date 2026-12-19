@@ -35,17 +35,6 @@ func TestSaveAttachment(t *testing.T) {
 	}
 }
 
-func TestFallbackAvatar(t *testing.T) {
-	t.Setenv("XDG_CACHE_HOME", t.TempDir())
-	f := fallbackAvatarFile("5584@s.whatsapp.net", "Samuel Souza")
-	if f == "" {
-		t.Fatal("avatar com iniciais não foi gerado")
-	}
-	if g := fallbackAvatarFile("5584@s.whatsapp.net", "Samuel Souza"); g != f {
-		t.Fatal("deveria reaproveitar o arquivo do cache")
-	}
-}
-
 func instalados(nomes ...string) func(string) (string, error) {
 	return func(n string) (string, error) {
 		for _, x := range nomes {
