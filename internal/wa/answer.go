@@ -364,11 +364,14 @@ func (d *Daemon) startSessionCamera(s *callSession, engine callHandle) error {
 	}, func(note string) {
 		d.callNote(s, note)
 		d.goSafe("desligar estado da câmera", func() {
+			s.stopSessionCamera()
 			callsMu.Lock()
-			if lc := calls[inCall()]; lc != nil && lc.session == s {
-				s.cameraOn = false
-				state, since := lc.hereState()
-				d.broadcastCall(inCall(), lc, state, since)
+			if id := inCall(); id != "" {
+				if lc := calls[id]; lc != nil && lc.session == s {
+					s.cameraOn = false
+					state, since := lc.hereState()
+					d.broadcastCall(id, lc, state, since)
+				}
 			}
 			callsMu.Unlock()
 		})

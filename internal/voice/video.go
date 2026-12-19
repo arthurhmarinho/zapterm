@@ -616,5 +616,6 @@ func (d *VideoDecoder) Close() error {
 		_ = os.Remove(dst)
 		_ = os.Remove(dst + ".tmp")
 	}
+	_ = os.Remove(d.dir)
 	return nil
 }
