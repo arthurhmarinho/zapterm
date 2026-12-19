@@ -38,10 +38,6 @@ var (
 
 	// Nomes em grupo: cores da paleta do terminal.
 	senderColors = []string{"1", "2", "3", "4", "5", "6", "9", "10", "11", "12", "13", "14"}
-	// Círculos com iniciais são imagens: precisam de RGB de verdade, então
-	// usam tons suaves fixos.
-	avatarColors = []string{"#53bdeb", "#fc9775", "#a5b337", "#e26ab6", "#25d366",
-		"#ffd279", "#7f66ff", "#06cf9c", "#ff8a8c", "#5fc9ff", "#d3a4ff", "#ffbc38"}
 )
 
 func fg(c color.Color) lipgloss.Style { return lipgloss.NewStyle().Foreground(c) }

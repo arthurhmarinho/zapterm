@@ -11,6 +11,7 @@ import (
 
 	"go.mau.fi/whatsmeow/types"
 
+	"github.com/arthurhmarinho/zapterm/internal/avatar"
 	"github.com/arthurhmarinho/zapterm/internal/ipc"
 	"github.com/arthurhmarinho/zapterm/internal/outbox"
 )
@@ -89,11 +90,13 @@ func (d *Daemon) show(chat, title, body, icon string, replaces uint32, extra ...
 	return d.desk.show(chat, title, body, icon, replaces, extra...)
 }
 
-func (d *Daemon) notifyIcon(ctx context.Context, chat string) string {
+// notifyIcon é a foto do chat; sem foto, o círculo com as iniciais do nome,
+// como na lista da TUI.
+func (d *Daemon) notifyIcon(ctx context.Context, chat, name string) string {
 	if av, err := d.avatar(ctx, chat); err == nil && av != nil {
 		return av.Preview
 	}
-	return ""
+	return avatar.File(chat, name)
 }
 
 // notifyReaction: alguém reagiu a uma mensagem sua. Não entra na contagem de
@@ -133,7 +136,7 @@ func (d *Daemon) notifyReaction(chat, msgID, sender, pushName, emoji string) {
 		return
 	}
 	d.decorate(ctx, &c)
-	id, err := d.show(chat, c.Name, body, d.notifyIcon(ctx, chat), prev)
+	id, err := d.show(chat, c.Name, body, d.notifyIcon(ctx, chat, c.Name), prev)
 	if err != nil {
 		d.log.Warn("notificação de reação", "err", err)
 		return
@@ -185,8 +188,8 @@ func (d *Daemon) notify(m ipc.Message, chat types.JID, chatName string, extra ..
 		body = string(r[:199]) + "…"
 	}
 
-	// Foto do chat (de quem mandou, ou do grupo) como ícone, se houver.
-	id, err := d.show(m.Chat, title, body, d.notifyIcon(ctx, chat.String()), prevID, extra...)
+	// Foto do chat (de quem mandou, ou do grupo), ou as iniciais.
+	id, err := d.show(m.Chat, title, body, d.notifyIcon(ctx, chat.String(), chatName), prevID, extra...)
 	if err != nil {
 		d.log.Warn("notificação", "err", err)
 		return 0
@@ -262,7 +265,7 @@ func (d *Daemon) keepReply(chat, id, text string, cause error) {
 	n.mu.Lock()
 	prev := n.ids[chat]
 	n.mu.Unlock()
-	nid, err := d.show(chat, title, where+text, "", prev)
+	nid, err := d.show(chat, title, where+text, d.notifyIcon(ctx, chat, c.Name), prev)
 	if err != nil {
 		d.log.Warn("notificação", "err", err)
 		return
