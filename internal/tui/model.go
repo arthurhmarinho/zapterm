@@ -153,8 +153,9 @@ type model struct {
 	sync        *ipc.SyncProgress
 	syncFrame   int
 	syncTicking bool
-	callArmed   string    // conversa para a qual falta confirmar a ligação
-	callArmedAt time.Time // quando o primeiro clique foi dado
+	callArmed      string    // conversa para a qual falta confirmar a ligação
+	callArmedAt    time.Time // quando o primeiro clique foi dado
+	callArmedVideo bool      // se a confirmação armada é para chamada de vídeo
 
 	editing    *ipc.Message  // mensagem sua sendo editada (alt+e)
 	chans      *chanDir      // explorar canais

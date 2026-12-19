@@ -149,6 +149,33 @@ func TerminalArgv(cfg config.Config) ([]string, error) {
 	return append(argv, exe), nil
 }
 
+// CallTerminalArgv monta o comando para abrir a janela compacta de chamada (`zapterm call`).
+func CallTerminalArgv(cfg config.Config) ([]string, error) {
+	argv, _, err := TerminalCommand(cfg)
+	if err != nil {
+		return nil, err
+	}
+	exe, err := selfExe(exec.LookPath)
+	if err != nil {
+		return nil, err
+	}
+	if len(argv) > 0 && filepath.Base(argv[0]) == "kitty" {
+		return []string{
+			argv[0],
+			"--class", "zapterm-call",
+			"-o", "remember_window_size=no",
+			"-o", "initial_window_width=56c",
+			"-o", "initial_window_height=24c",
+			"--", exe, "call",
+		}, nil
+	}
+	out := make([]string, len(argv))
+	for i, a := range argv {
+		out[i] = strings.ReplaceAll(a, "zapterm", "zapterm-call")
+	}
+	return append(out, exe, "call"), nil
+}
+
 // Launch troca este processo por um terminal rodando o zapterm: é o que o
 // atalho do menu chama (`zapterm launch`). Só volta se falhar.
 func Launch(cfg config.Config) error {

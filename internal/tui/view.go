@@ -461,7 +461,7 @@ func (m *model) viewHeader(g geometry) string {
 		sub = "visto por último " + lastSeenText(p.lastSeen)
 	}
 	tw := g.chatW - avatarCols - 6
-	button := m.callButton()
+	button := m.callButtons()
 	if button != "" {
 		tw -= ansi.StringWidth(button) + 2
 		sub = ansi.Truncate(sub, max(1, tw), "…")
