@@ -17,6 +17,7 @@
 //	zapterm stop             encerra o daemon (as conversas ficam; a conexão com o WhatsApp cai)
 //	zapterm restart          reinicia o daemon (vale para mudanças de [privacy] e para atualizações)
 //	zapterm launch           abre o zapterm numa janela de terminal (o atalho do menu usa)
+//	zapterm call             abre a janela compacta da ligação ativa
 //	zapterm doctor           confere o que o sistema tem e o que falta (com o pacote em cada distro)
 //	zapterm version          mostra versão, commit e data (também --version e -v)
 package main
@@ -102,6 +103,8 @@ func run(args []string) error {
 	case "launch":
 		cfg, _ := config.Load()
 		return wa.Launch(cfg)
+	case "call":
+		return tui.RunCallWindow()
 	case "doctor":
 		return doctorCmd()
 	case "version", "--version", "-v":
@@ -134,6 +137,7 @@ uso: zapterm [comando]
   stop                       encerra o daemon (as conversas ficam; a conexão com o WhatsApp cai)
   restart                    reinicia o daemon (vale para mudanças de [privacy] e para atualizações)
   launch                     abre o zapterm numa janela de terminal (o atalho do menu usa)
+  call                       abre a janela compacta da ligação ativa
   doctor                     confere o que o sistema tem e o que falta (com o pacote em cada distro)
   version                    mostra versão, commit e data (também --version e -v)
   help                       esta ajuda

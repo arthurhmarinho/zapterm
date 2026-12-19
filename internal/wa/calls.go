@@ -220,6 +220,10 @@ func ipcCall(id string, lc *liveCall, state string, since time.Time) ipc.Call {
 	c.Outgoing = lc.outgoing
 	if s := lc.session; s != nil && (state == ipc.CallAnswered || state == ipc.CallCalling) {
 		c.Here, c.Muted, c.Note = true, s.muted, s.note
+		c.CameraOn, c.PeerVideo = s.cameraOn, s.peerVideo
+		if len(s.participants) > 0 {
+			c.Participants = slices.Clone(s.participants)
+		}
 	}
 	return c
 }

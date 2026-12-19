@@ -49,7 +49,7 @@ func (d *Daemon) callTarget(chat string) (types.JID, error) {
 }
 
 // startCall liga para a pessoa da conversa. conn é a TUI que pediu.
-func (d *Daemon) startCall(conn uint64, chat string) error {
+func (d *Daemon) startCall(conn uint64, chat string, video bool) error {
 	if d.dialCall == nil {
 		return errCallsOff
 	}
@@ -72,7 +72,7 @@ func (d *Daemon) startCall(conn uint64, chat string) error {
 	// provisório.
 	temp := "saindo-" + ipc.NewMsgID()
 	s := &callSession{conn: conn, done: make(chan struct{})}
-	lc := &liveCall{chat: chat, msgID: "call-" + temp, name: name, outgoing: true, offered: time.Now(), session: s}
+	lc := &liveCall{chat: chat, msgID: "call-" + temp, name: name, video: video, outgoing: true, offered: time.Now(), session: s}
 	callsMu.Lock()
 	switch _, theirs := ringingCall(chat, ""); {
 	case inCall() != "":
@@ -96,7 +96,7 @@ func (d *Daemon) startCall(conn uint64, chat string) error {
 	if !s.attach(mic, spk) {
 		return nil // cancelada enquanto o áudio abria
 	}
-	engine, id, err := d.dialCall(ctx, jid.String())
+	engine, id, err := d.dialCall(ctx, jid.String(), video)
 	if err != nil {
 		d.dropCall(temp, lc)
 		return fmt.Errorf("não deu para ligar: %w", err)
@@ -107,7 +107,7 @@ func (d *Daemon) startCall(conn uint64, chat string) error {
 
 	// A linha entra antes de a ligação poder acabar, para o fim achá-la.
 	line := ipc.Message{ID: "call-" + id, Chat: chat, Sender: d.me(), FromMe: true,
-		TS: lc.offered.UnixMilli(), Kind: "other", Text: callText(false, callOutRinging, 0)}
+		TS: lc.offered.UnixMilli(), Kind: "other", Text: callText(video, callOutRinging, 0)}
 	if _, err := d.st.SaveMessage(line, nil, false, false); err != nil {
 		d.log.Error("linha da chamada", "err", err)
 	}
@@ -125,12 +125,13 @@ func (d *Daemon) startCall(conn uint64, chat string) error {
 	}
 	callsMu.Unlock()
 	if cancelled {
-		d.applyUpdate(chat, line.ID, "other", callText(false, callOutUnanswered, 0), false, true)
+		d.applyUpdate(chat, line.ID, "other", callText(video, callOutUnanswered, 0), false, true)
 		if err := engine.Hangup(); err != nil {
 			d.log.Warn("cancelando a ligação", "call", id, "err", err)
 		}
 		return nil
 	}
+	d.bindCallCallbacks(id, lc, s, engine)
 	engine.OnEnd(func(reason string) { d.engineEnded(id, lc, reason) })
 	// Em goroutine: o aviso vem do tratamento de eventos do WhatsApp.
 	engine.OnPeerAccept(func() { go d.peerAnswered(id, lc, mic, spk) })
@@ -160,6 +161,8 @@ func (d *Daemon) peerAnswered(id string, lc *liveCall, mic callMic, spk callSpea
 		lc.accepted = time.Now()
 	}
 	engine := lc.engine
+	s := lc.session
+	isVideo := lc.video
 	callsMu.Unlock()
 	if !current {
 		return
@@ -170,6 +173,9 @@ func (d *Daemon) peerAnswered(id string, lc *liveCall, mic callMic, spk callSpea
 		d.endCall(id, lc) // se já tinha acabado, não faz nada
 		return
 	}
+	if isVideo {
+		d.startCallVideoMedia(id, lc, s, engine)
+	}
 	callsMu.Lock()
 	current = calls[id] == lc
 	if current {
@@ -177,8 +183,8 @@ func (d *Daemon) peerAnswered(id string, lc *liveCall, mic callMic, spk callSpea
 	}
 	callsMu.Unlock()
 	if current {
-		d.applyUpdate(lc.chat, lc.msgID, "other", callText(false, callOutDone, 0), false, true)
-		d.goSafe("silêncio da chamada", func() { d.watchSilence(id, lc, lc.session, spk, callSilenceCheck, callSilenceLimit) })
+		d.applyUpdate(lc.chat, lc.msgID, "other", callText(isVideo, callOutDone, 0), false, true)
+		d.goSafe("silêncio da chamada", func() { d.watchSilence(id, lc, s, spk, callSilenceCheck, callSilenceLimit) })
 	}
 }
 

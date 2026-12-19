@@ -296,6 +296,8 @@ func (m *model) onKey(k tea.KeyPressMsg) tea.Cmd {
 		return m.toggleStar()
 	case "alt+t":
 		return m.askCall()
+	case "alt+T", "alt+shift+t":
+		return m.askVideoCall()
 	case "alt+p":
 		return m.jumpPin()
 	case "alt+a":
@@ -668,9 +670,24 @@ func (m *model) onClick(c tea.MouseClickMsg) tea.Cmd {
 	if y == headerH && m.pinBarH() > 0 {
 		return m.jumpPin() // clique na faixa da fixada
 	}
+	if y == m.h-1 && m.inCall() {
+		openCallWindow()
+		return nil
+	}
 	if y < headerH {
-		if b := m.callButton(); b != "" && y == callButtonY && x >= m.w-ansi.StringWidth(b)-3 {
-			return m.askCall()
+		if b := m.callButtons(); b != "" && y == callButtonY {
+			vb := m.callButton()
+			vid := m.callVideoButton()
+			voiceEnd := m.w - 2
+			voiceStart := voiceEnd - ansi.StringWidth(vb)
+			videoEnd := voiceStart - 1
+			videoStart := videoEnd - ansi.StringWidth(vid)
+			if x >= voiceStart && x < voiceEnd+1 {
+				return m.askCall()
+			}
+			if x >= videoStart && x < videoEnd+1 {
+				return m.askVideoCall()
+			}
 		}
 		return m.openProfile() // clique no cabeçalho, como no app
 	}

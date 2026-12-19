@@ -3,13 +3,39 @@ package tui
 import (
 	"encoding/json"
 	"fmt"
+	"os/exec"
+	"syscall"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 
+	"github.com/arthurhmarinho/zapterm/internal/config"
 	"github.com/arthurhmarinho/zapterm/internal/ipc"
+	"github.com/arthurhmarinho/zapterm/internal/wa"
 )
+
+// launchCallWindow abre a janela dedicada `zapterm call` desacoplada da TUI principal.
+// Substituível em testes para nunca abrir uma janela real.
+var launchCallWindow = func() error {
+	cfg, _ := config.Load()
+	argv, err := wa.CallTerminalArgv(cfg)
+	if err != nil {
+		return err
+	}
+	cmd := exec.Command(argv[0], argv[1:]...)
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	go func() { _ = cmd.Wait() }()
+	return nil
+}
+
+func openCallWindow() {
+	fn := launchCallWindow
+	go func() { _ = fn() }()
+}
 
 // O daemon diz quais chamadas estão vivas: a TUI pede a lista ao conectar
 // (OpCalls) e depois acompanha cada mudança (EvCall). Quem decide que um toque
@@ -97,7 +123,7 @@ func (m *model) canCallChat() bool {
 		(m.me == "" || c.JID != m.me) && !m.inCall()
 }
 
-// callButton é o botão no cabeçalho ("" = não há): uma pílula discreta, que
+// callButton é o botão de voz no cabeçalho ("" = não há): uma pílula discreta, que
 // fica vermelha enquanto espera a confirmação.
 func (m *model) callButton() string {
 	switch {
@@ -109,7 +135,26 @@ func (m *model) callButton() string {
 	return pill(callLabel("ligar"), cText, cOtherBorder, cBgPanel, false)
 }
 
-// callLabel é o miolo do botão. Sem Nerd Font vai só a palavra: "[tel]"
+// callVideoButton é o botão de vídeo no cabeçalho ("" = não há).
+func (m *model) callVideoButton() string {
+	switch {
+	case !m.canCallChat():
+		return ""
+	case m.callIsArmedVideo():
+		return pill(callVideoLabel("confirmar?"), cChipOnFg, cDanger, cBgPanel, true)
+	}
+	return pill(callVideoLabel("vídeo"), cText, cOtherBorder, cBgPanel, false)
+}
+
+// callButtons junta as pílulas de vídeo e voz no cabeçalho.
+func (m *model) callButtons() string {
+	if !m.canCallChat() {
+		return ""
+	}
+	return m.callVideoButton() + " " + m.callButton()
+}
+
+// callLabel é o miolo do botão de voz. Sem Nerd Font vai só a palavra: "[tel]"
 // dentro do botão só atrapalharia.
 func callLabel(word string) string {
 	if icons.pillL == "" {
@@ -118,14 +163,26 @@ func callLabel(word string) string {
 	return " " + icons.phone + "  " + word + " "
 }
 
+// callVideoLabel é o miolo do botão de vídeo.
+func callVideoLabel(word string) string {
+	if icons.pillL == "" {
+		return word
+	}
+	return " " + icons.video + "  " + word + " "
+}
+
 // callMark abre o texto da barra de chamada.
 func callMark() string { return icons.phone + "  " }
 
 func (m *model) callIsArmed() bool {
-	return m.callArmed != "" && m.callArmed == m.active && time.Since(m.callArmedAt) < callConfirm
+	return m.callArmed != "" && !m.callArmedVideo && m.callArmed == m.active && time.Since(m.callArmedAt) < callConfirm
 }
 
-// askCall é o clique no botão: o primeiro pede confirmação, o segundo liga.
+func (m *model) callIsArmedVideo() bool {
+	return m.callArmed != "" && m.callArmedVideo && m.callArmed == m.active && time.Since(m.callArmedAt) < callConfirm
+}
+
+// askCall é o clique no botão de voz: o primeiro pede confirmação, o segundo liga.
 func (m *model) askCall() tea.Cmd {
 	if !m.canCallChat() {
 		return nil
@@ -135,16 +192,40 @@ func (m *model) askCall() tea.Cmd {
 		return nil
 	}
 	if !m.callIsArmed() {
-		m.callArmed, m.callArmedAt = m.active, time.Now()
+		m.callArmed, m.callArmedAt, m.callArmedVideo = m.active, time.Now(), false
 		m.setFlash("ligar para " + oneLine(m.activeChat.Name) + "? clique de novo no botão ou use " + keyFor("call_start"))
 		return nil
 	}
-	m.callArmed, m.flash = "", ""
+	m.callArmed, m.callArmedVideo, m.flash = "", false, ""
 	if m.play != nil {
 		m.stopPlay()
 		m.rerenderKeepingPlace()
 	}
+	openCallWindow()
 	return m.callOp(ipc.Request{Op: ipc.OpStartCall, Chat: m.active}, "use fone: não há cancelamento de eco")
+}
+
+// askVideoCall é o clique no botão de vídeo: o primeiro pede confirmação, o segundo liga.
+func (m *model) askVideoCall() tea.Cmd {
+	if !m.canCallChat() {
+		return nil
+	}
+	if m.rec != nil || m.recReview != nil {
+		m.setFlash("termine a gravação antes de ligar")
+		return nil
+	}
+	if !m.callIsArmedVideo() {
+		m.callArmed, m.callArmedAt, m.callArmedVideo = m.active, time.Now(), true
+		m.setFlash("ligar por vídeo para " + oneLine(m.activeChat.Name) + "? clique de novo em vídeo ou use alt+shift+t")
+		return nil
+	}
+	m.callArmed, m.callArmedVideo, m.flash = "", false, ""
+	if m.play != nil {
+		m.stopPlay()
+		m.rerenderKeepingPlace()
+	}
+	openCallWindow()
+	return m.callOp(ipc.Request{Op: ipc.OpStartCall, Chat: m.active, Text: "video"}, "use fone: não há cancelamento de eco")
 }
 
 // barCall é a chamada da barra de baixo: a ligação daqui ou, sem ela, a mais
@@ -186,6 +267,7 @@ func (m *model) keyCall(s string) (tea.Cmd, bool) {
 			m.rerenderKeepingPlace()
 		}
 		m.setFlash("atendendo…")
+		openCallWindow()
 		return m.callOp(ipc.Request{Op: ipc.OpAnswerCall, Chat: c.Chat, Msg: c.Msg}, "use fone: não há cancelamento de eco"), true
 	case s == "alt+b" && c.Here:
 		return m.callOp(ipc.Request{Op: ipc.OpHangupCall}, "ligação encerrada"), true
