@@ -58,6 +58,9 @@ func describe(m *waE2E.Message) (kind, text string) {
 		d := m.GetDocumentMessage()
 		return "document", tag("documento: "+d.GetFileName(), d.GetCaption())
 	case m.GetStickerMessage() != nil:
+		if m.GetStickerMessage().GetAudioMessage() != nil {
+			return "sticker", "[figurinha com áudio]"
+		}
 		return "sticker", "[figurinha]"
 	case m.GetContactMessage() != nil:
 		return "other", "[contato: " + m.GetContactMessage().GetDisplayName() + "]"

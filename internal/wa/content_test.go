@@ -1,6 +1,11 @@
 package wa
 
 import (
+	"encoding/json"
+	"image"
+	"image/png"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -165,5 +170,98 @@ func TestEnvelopesQueOWhatsmeowDesembrulha(t *testing.T) {
 	}
 	if kind, text := describe(&waE2E.Message{AudioStickerMessage: &waE2E.FutureProofMessage{}}); kind != "other" || !strings.Contains(text, "figurinha com áudio") {
 		t.Errorf("envelope vazio: %q %q", kind, text)
+	}
+}
+
+func TestDescribeAudioSticker(t *testing.T) {
+	st := &waE2E.Message{
+		StickerMessage: &waE2E.StickerMessage{
+			Mimetype: proto.String("image/webp"),
+			Audio: &waE2E.StickerMessage_AudioMessage{
+				AudioMessage: &waE2E.AudioMessage{
+					Mimetype: proto.String("audio/ogg; codecs=opus"),
+				},
+			},
+		},
+	}
+	for nome, msg := range map[string]*waE2E.Message{
+		"solta":      st,
+		"envelope":   {AudioStickerMessage: &waE2E.FutureProofMessage{Message: st}},
+		"temporária": {EphemeralMessage: &waE2E.FutureProofMessage{Message: &waE2E.Message{AudioStickerMessage: &waE2E.FutureProofMessage{Message: st}}}},
+	} {
+		kind, text := describe(msg)
+		if kind != "sticker" || text != "[figurinha com áudio]" {
+			t.Errorf("%s: got (%q, %q), want (\"sticker\", \"[figurinha com áudio]\")", nome, kind, text)
+		}
+		u := unwrapContent(msg)
+		if u == nil || u.GetStickerMessage() == nil || u.GetStickerMessage().GetAudioMessage() == nil {
+			t.Errorf("%s: unwrapContent não preservou sticker+audio", nome)
+		}
+	}
+
+	plain := &waE2E.Message{StickerMessage: &waE2E.StickerMessage{Mimetype: proto.String("image/webp")}}
+	if kind, text := describe(plain); kind != "sticker" || text != "[figurinha]" {
+		t.Errorf("sem áudio: got (%q, %q)", kind, text)
+	}
+}
+
+func TestCachedMediaAudioSticker(t *testing.T) {
+	t.Setenv("XDG_CACHE_HOME", t.TempDir())
+	id := "STICKERAUDIO1"
+	base, err := mediaBase(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Dir(base), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	webpPath := base + ".webp"
+	audioPath := base + ".audio.ogg"
+	if err := os.WriteFile(webpPath, []byte("webp"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(audioPath, []byte("ogg"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	animDir := base + ".anim"
+	if err := os.MkdirAll(animDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	framePath := filepath.Join(animDir, "000.png")
+	f, err := os.Create(framePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := png.Encode(f, image.NewRGBA(image.Rect(0, 0, 4, 4))); err != nil {
+		f.Close()
+		t.Fatal(err)
+	}
+	f.Close()
+	man, _ := json.Marshal(animManifest{Frames: []string{framePath}, Delays: []int{100}})
+	if err := os.WriteFile(filepath.Join(animDir, "frames.json"), man, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	md := cachedMedia(id)
+	if md == nil {
+		t.Fatal("cachedMedia retornou nil")
+	}
+	if md.Path != webpPath {
+		t.Errorf("Path: got %q, want %q", md.Path, webpPath)
+	}
+	if md.AudioPath != audioPath {
+		t.Errorf("AudioPath: got %q, want %q", md.AudioPath, audioPath)
+	}
+	if md.Preview != framePath {
+		t.Errorf("Preview: got %q, want %q", md.Preview, framePath)
+	}
+	if len(md.Frames) != 1 || md.Frames[0] != framePath {
+		t.Errorf("Frames: got %v", md.Frames)
+	}
+	if len(md.Delays) != 1 || md.Delays[0] != 100 {
+		t.Errorf("Delays: got %v", md.Delays)
+	}
+	if md.Width != 4 || md.Height != 4 {
+		t.Errorf("Size: got %dx%d, want 4x4", md.Width, md.Height)
 	}
 }
