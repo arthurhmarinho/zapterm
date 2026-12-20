@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.arthurhmarinho.zapterm</id>
+  <name>zapterm</name>
+  <summary>Cliente não oficial de WhatsApp para o terminal</summary>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>GPL-3.0-or-later</project_license>
+  <description>
+    <p>
+      Cliente não oficial de WhatsApp para o terminal, com daemon em segundo plano,
+      lista de conversas, balões, fotos e figurinhas via protocolo gráfico do kitty
+      (Kitty, Ghostty, WezTerm e Konsole), áudio, notificações nativas por D-Bus e
+      atalhos de teclado.
+    </p>
+  </description>
+  <launchable type="desktop-id">zapterm.desktop</launchable>
+  <url type="homepage">https://github.com/arthurhmarinho/zapterm</url>
+  <url type="bugtracker">https://github.com/arthurhmarinho/zapterm/issues</url>
+  <url type="vcs-browser">https://github.com/arthurhmarinho/zapterm</url>
+  <developer id="io.github.arthurhmarinho">
+    <name>Arthur H Marinho</name>
+  </developer>
+  <categories>
+    <category>Network</category>
+    <category>InstantMessaging</category>
+  </categories>
+  <keywords>
+    <keyword>whatsapp</keyword>
+    <keyword>chat</keyword>
+    <keyword>terminal</keyword>
+    <keyword>tui</keyword>
+  </keywords>
+  <content_rating type="oars-1.1" />
+</component>

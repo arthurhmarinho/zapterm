@@ -1,0 +1,23 @@
+# Template file for 'zapterm'
+pkgname=zapterm
+version=0.2.0
+revision=1
+build_style=go
+go_import_path="github.com/arthurhmarinho/zapterm"
+go_package="./cmd/zapterm"
+go_build_flags="-trimpath"
+go_ldflags="-s -w
+ -X github.com/arthurhmarinho/zapterm/internal/buildinfo.Version=v${version}"
+short_desc="Unofficial WhatsApp client for the terminal"
+maintainer="Arthur H Marinho <ykhalloween4@gmail.com>"
+license="GPL-3.0-or-later"
+homepage="https://github.com/arthurhmarinho/zapterm"
+distfiles="https://github.com/arthurhmarinho/zapterm/archive/refs/tags/v${version}.tar.gz"
+checksum="0000000000000000000000000000000000000000000000000000000000000000"
+
+post_install() {
+	vinstall packaging/zapterm.desktop 644 usr/share/applications
+	vinstall packaging/zapterm.svg 644 usr/share/icons/hicolor/scalable/apps
+	vinstall packaging/io.github.arthurhmarinho.zapterm.metainfo.xml 644 usr/share/metainfo
+	vlicense LICENSE
+}
