@@ -5,8 +5,10 @@ package daemonctl
 import (
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -129,22 +131,42 @@ func killPeer(c *ipc.Client) error {
 	return syscall.Kill(pid, syscall.SIGTERM)
 }
 
-// lockHeld: há um daemon vivo com o daemon.lock travado.
-func lockHeld() bool {
+// lockHolderPID verifica se daemon.lock está travado e lê o PID do processo
+// que o segura. Se o arquivo não estiver travado, nunca confia em PID residual
+// e retorna (0, false). Se estiver travado mas o PID for vazio ou inválido (ex.:
+// versão anterior), retorna (0, true).
+func lockHolderPID() (int, bool) {
 	path, err := paths.Lock()
 	if err != nil {
-		return false
+		return 0, false
 	}
 	f, err := os.Open(path)
 	if err != nil {
-		return false
+		return 0, false
 	}
 	defer f.Close()
 	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_SH|syscall.LOCK_NB); err != nil {
-		return errors.Is(err, syscall.EWOULDBLOCK)
+		if !errors.Is(err, syscall.EWOULDBLOCK) {
+			return 0, false
+		}
+		raw, err := io.ReadAll(f)
+		if err != nil {
+			return 0, true
+		}
+		pid, err := strconv.Atoi(strings.TrimSpace(string(raw)))
+		if err != nil || pid <= 1 || pid == os.Getpid() {
+			return 0, true
+		}
+		return pid, true
 	}
 	syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
-	return false
+	return 0, false
+}
+
+// lockHeld: há um daemon vivo com o daemon.lock travado.
+func lockHeld() bool {
+	_, held := lockHolderPID()
+	return held
 }
 
 // waitGone espera o daemon velho sair de vez: o socket some antes, enquanto
@@ -173,7 +195,20 @@ var ErrNotRunning = errors.New("o daemon não está rodando")
 func Stop() error {
 	c, err := ipc.Dial(paths.Socket())
 	if err != nil {
-		return ErrNotRunning
+		pid, held := lockHolderPID()
+		if !held {
+			return ErrNotRunning
+		}
+		if pid == 0 {
+			return errors.New("o daemon está rodando sem socket (PID desconhecido); encerre o processo manualmente")
+		}
+		if err := syscall.Kill(pid, syscall.SIGTERM); err != nil && !errors.Is(err, syscall.ESRCH) {
+			return err
+		}
+		if !waitGone(goneTimeout) {
+			return fmt.Errorf("o daemon não encerrou em %v", goneTimeout)
+		}
+		return nil
 	}
 	defer c.Close()
 	if err := c.Call(ipc.Request{Op: ipc.OpShutdown}, nil); err != nil {
@@ -190,9 +225,7 @@ func Stop() error {
 	return nil
 }
 
-// Start sobe o daemon e devolve o cliente. O daemon nasce em sessão própria
-// (setsid): fechar a TUI ou o terminal não derruba a conexão com o WhatsApp.
-func Start() (*ipc.Client, error) {
+func spawnDaemon() (<-chan error, error) {
 	exe, err := os.Executable()
 	if err != nil {
 		return nil, err
@@ -207,7 +240,18 @@ func Start() (*ipc.Client, error) {
 	}
 	died := make(chan error, 1)
 	go func() { died <- cmd.Wait() }()
+	return died, nil
+}
 
+// Start sobe o daemon e devolve o cliente. O daemon nasce em sessão própria
+// (setsid): fechar a TUI ou o terminal não derruba a conexão com o WhatsApp.
+func Start() (*ipc.Client, error) {
+	died, err := spawnDaemon()
+	if err != nil {
+		return nil, err
+	}
+
+	retried := false
 	deadline := time.After(8 * time.Second)
 	for {
 		select {
@@ -225,10 +269,22 @@ func Start() (*ipc.Client, error) {
 			logPath, _ := paths.Log()
 			return nil, fmt.Errorf("o daemon saiu logo ao subir (%v); veja %s ou rode `zapterm login`", err, logPath)
 		case <-deadline:
+			if pid, held := lockHolderPID(); held && pid > 0 {
+				return nil, fmt.Errorf("o daemon (pid %d) não abriu o socket em 8s; tente 'zapterm stop'", pid)
+			}
 			return nil, errors.New("o daemon não abriu o socket em 8s")
 		case <-time.After(100 * time.Millisecond):
 			if c, err := ipc.Dial(paths.Socket()); err == nil {
 				return c, nil
+			}
+			// O daemon que segurava o lock saiu sem abrir socket (ex.: watchSocket):
+			// dispara um novo daemon uma vez em vez de esperar o deadline expirar.
+			if died == nil && !retried && !lockHeld() {
+				retried = true
+				died, err = spawnDaemon()
+				if err != nil {
+					return nil, err
+				}
 			}
 		}
 	}

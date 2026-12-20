@@ -109,6 +109,10 @@ type Daemon struct {
 // criado (por exemplo, apontar o websocket para uma porta fechada).
 var clientSetup func(*whatsmeow.Client)
 
+// socketWatchInterval controla com que frequência o daemon verifica se o socket
+// continua no disco. Variável de pacote para ser reduzida nos testes.
+var socketWatchInterval = 2 * time.Second
+
 // Run sobe o daemon e só volta quando ctx for cancelado ou algo fatal ocorrer.
 func Run(ctx context.Context, opt Options) error {
 	log := opt.Log
@@ -209,6 +213,7 @@ func Run(ctx context.Context, opt Options) error {
 			log.Error("socket", "err", err)
 		}
 	}()
+	d.goSafe("socket-watch", func() { d.watchSocket(ctx) })
 
 	if n, err := pruneMediaCache(); err != nil {
 		log.Warn("limpando cache de mídia", "err", err)
@@ -251,6 +256,26 @@ func Run(ctx context.Context, opt Options) error {
 	<-ctx.Done()
 	d.drainRequests()
 	return nil
+}
+
+// watchSocket encerra o daemon se o arquivo do socket desaparecer ou for
+// substituído (por exemplo, limpeza de /run/user/<uid> ao encerrar a sessão),
+// evitando que o processo sobreviva segurando daemon.lock sem socket.
+func (d *Daemon) watchSocket(ctx context.Context) {
+	ticker := time.NewTicker(socketWatchInterval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			if !d.srv.SocketAlive() {
+				d.log.Warn("socket removido; encerrando daemon")
+				d.stop()
+				return
+			}
+		}
+	}
 }
 
 // baseCtx é o contexto de onde saem os pedidos longos: acaba com o Run.

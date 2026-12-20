@@ -384,3 +384,23 @@ func TestShutdownSemPedidosVoltaNaHora(t *testing.T) {
 		t.Fatal("sem pedidos devia voltar true")
 	}
 }
+
+func TestSocketAlive(t *testing.T) {
+	srv, sock := servidor(t, func(uint64, Request) (any, error) { return nil, nil })
+	if !srv.SocketAlive() {
+		t.Fatal("deveria estar vivo logo após Listen")
+	}
+	if err := os.Remove(sock); err != nil {
+		t.Fatal(err)
+	}
+	if srv.SocketAlive() {
+		t.Fatal("deveria retornar false após os.Remove")
+	}
+	// Substituir por outro arquivo/inode no mesmo caminho também deve retornar false.
+	if err := os.WriteFile(sock, []byte("outro"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if srv.SocketAlive() {
+		t.Fatal("deveria retornar false após substituição por outro inode")
+	}
+}

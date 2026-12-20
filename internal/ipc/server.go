@@ -18,9 +18,11 @@ type Handler func(conn uint64, req Request) (any, error)
 
 // Server aceita várias TUIs ao mesmo tempo e faz broadcast dos eventos.
 type Server struct {
-	ln      net.Listener
-	handle  Handler
-	log     *slog.Logger
+	ln       net.Listener
+	path     string
+	origInfo os.FileInfo
+	handle   Handler
+	log      *slog.Logger
 	mu      sync.Mutex
 	clients map[*conn]struct{}
 	lastID  uint64
@@ -59,7 +61,19 @@ func Listen(path string, h Handler, log *slog.Logger) (*Server, error) {
 		ln.Close()
 		return nil, err
 	}
-	return &Server{ln: ln, handle: h, log: log, clients: map[*conn]struct{}{}}, nil
+	origInfo, err := os.Stat(path)
+	if err != nil {
+		ln.Close()
+		return nil, err
+	}
+	return &Server{ln: ln, path: path, origInfo: origInfo, handle: h, log: log, clients: map[*conn]struct{}{}}, nil
+}
+
+// SocketAlive verifica se o arquivo do socket no disco ainda é o mesmo inode
+// criado por Listen (detecta remoção ou substituição do socket).
+func (s *Server) SocketAlive() bool {
+	cur, err := os.Stat(s.path)
+	return err == nil && os.SameFile(s.origInfo, cur)
 }
 
 func (s *Server) Serve() error {
