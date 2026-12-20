@@ -13,7 +13,7 @@ maintainer="Arthur H Marinho <ykhalloween4@gmail.com>"
 license="GPL-3.0-or-later"
 homepage="https://github.com/arthurhmarinho/zapterm"
 distfiles="https://github.com/arthurhmarinho/zapterm/archive/refs/tags/v${version}.tar.gz"
-checksum="0000000000000000000000000000000000000000000000000000000000000000"
+checksum="d9e0ceb30b3eb58bfe1441a7ab5317abdaf54b08b0aaaeceb18fb99f5eecd3a9"
 
 post_install() {
 	vinstall packaging/zapterm.desktop 644 usr/share/applications
