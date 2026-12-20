@@ -74,8 +74,8 @@ type Daemon struct {
 
 	recovery recoveries // cópias do app state pedidas ao celular (appstaterecovery.go)
 
-	callAudioFn   func(onFail func(string)) (callMic, callSpeaker, error)                              // o áudio falso dos testes
-	callCameraFn  func(onAU func([]byte) error, onFail func(string)) (callCamera, error)               // a câmera falsa dos testes
+	callAudioFn   func(onFail func(string)) (callMic, callSpeaker, error)                                  // o áudio falso dos testes
+	callCameraFn  func(onAU func([]byte) error, onFail func(string)) (callCamera, error)                   // a câmera falsa dos testes
 	callDecoderFn func(onFrame func(path string, w, h int), onFail func(string)) (callVideoDecoder, error) // o decoder falso dos testes
 	// dialCall liga para alguém; nil = ligar desligado.
 	dialCall func(ctx context.Context, target string, video bool) (callHandle, string, error)
