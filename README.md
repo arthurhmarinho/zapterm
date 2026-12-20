@@ -6,8 +6,9 @@
 </h1>
 
 WhatsApp no terminal. Lista de conversas, balões, fotos e figurinhas
-desenhadas no próprio terminal (kitty), áudio, notificações e atalhos de
-teclado, com o visual do WhatsApp Web e as cores do seu tema.
+desenhadas no próprio terminal (kitty, ghostty, wezterm ou konsole), áudio,
+notificações e atalhos de teclado, com o visual do WhatsApp Web e as cores do
+seu tema.
 
 ![zapterm em modo demonstração](docs/demo.png)
 
@@ -77,7 +78,7 @@ em [Instalação](#instalação).
 ### Mídia e envio
 
 - Fotos, figurinhas (inclusive animadas) e miniaturas de vídeo dentro do balão,
-  pelo protocolo gráfico do kitty.
+  pelo protocolo gráfico do kitty (Kitty, Ghostty, WezTerm e Konsole).
 - Foto abre em tela cheia. Vídeo e PDF abrem no seu player e leitor.
 - Envio de texto, print colado, qualquer arquivo pelo seletor nativo, suas
   figurinhas favoritas do celular e mensagem de voz gravada no microfone.
@@ -149,15 +150,18 @@ chat marca as mensagens como lidas, como no app.
 
 ## Requisitos
 
-Feito e testado no Linux, em Wayland (Sway e Hyprland), no terminal **kitty**.
-No X11 (Cinnamon, GNOME, KDE…) ele também funciona: copiar e colar usam o
-`xclip`, e a janela vem do terminal que o sistema tiver. Os pacotes `.deb`,
-`.rpm` e do Arch já recomendam tudo o que está abaixo, inclusive o kitty e o
-xclip.
+Feito e testado no Linux, em Wayland (Sway, Hyprland, Niri, KDE Plasma…) e no
+X11 (i3, Cinnamon, GNOME, XFCE, MATE…). Imagens e figurinhas inline funcionam
+no **kitty**, **ghostty**, **wezterm** e **konsole**; em qualquer outro
+terminal elas viram texto. O foco automático ao clicar na notificação usa
+`swaymsg`, `hyprctl`, `niri`, `i3-msg`, `kdotool` (KDE Wayland) ou `xdotool`
+(X11). Os pacotes `.deb`, `.rpm` e do Arch recomendam GStreamer, `wl-clipboard`,
+`xclip` e `mpv`, e apenas **sugerem** o kitty para respeitar o terminal que
+você já usa.
 
 | Para | Precisa de |
 |---|---|
-| Fotos e figurinhas no terminal | kitty (em outro terminal, como o gnome-terminal, elas viram texto) |
+| Fotos e figurinhas no terminal | kitty, ghostty, wezterm ou konsole (em outro terminal elas viram texto; `ZAPTERM_IMAGES=1` força) |
 | Ícones | uma [Nerd Font](https://www.nerdfonts.com) (`ZAPTERM_NERDFONT=0` troca por texto) |
 | Áudio (ouvir e gravar) | GStreamer com os plugins base, good e de Opus; PipeWire ou PulseAudio |
 | Copiar e colar (inclusive print) | `wl-clipboard` no Wayland, `xclip` no X11 |
@@ -320,15 +324,18 @@ exec-once = zapterm daemon
 hl.on("hyprland.start", function() hl.exec_cmd("zapterm daemon") end)
 ```
 
-**GNOME, KDE, Cinnamon e outros:** crie
-`~/.config/autostart/zapterm-daemon.desktop` com:
+**Qualquer DE (GNOME, KDE, Cinnamon, XFCE, MATE, LXQt), com ou sem systemd:**
 
-```ini
-[Desktop Entry]
-Type=Application
-Name=zapterm (daemon)
-Exec=zapterm daemon
-NoDisplay=true
+```sh
+zapterm autostart on      # cria ~/.config/autostart/zapterm-daemon.desktop
+zapterm autostart status  # confere se está ativo
+zapterm autostart off     # desativa
+```
+
+**systemd (usuário),** se o pacote instalou a unit:
+
+```sh
+systemctl --user enable --now zapterm
 ```
 
 A sessão pode não ler o PATH do seu shell. Se ela não achar o `zapterm`, use o

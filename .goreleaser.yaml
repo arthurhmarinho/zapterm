@@ -36,6 +36,10 @@ archives:
         strip_parent: true
       - src: packaging/zapterm.svg
         strip_parent: true
+      - src: packaging/zapterm.service
+        strip_parent: true
+      - src: packaging/io.github.arthurhmarinho.zapterm.metainfo.xml
+        strip_parent: true
 
 checksum:
   name_template: checksums.txt
@@ -80,37 +84,42 @@ nfpms:
           postinstall: packaging/postinst.sh
           postremove: packaging/postrm.sh
         recommends:
-          - kitty
           - wl-clipboard
           - xclip
           - mpv
           - gstreamer1.0-tools
           - gstreamer1.0-plugins-base
           - gstreamer1.0-plugins-good
+          - gstreamer1.0-plugins-bad
           - gstreamer1.0-pulseaudio
           - xdg-desktop-portal-gtk
+        suggests:
+          - kitty
       rpm:
         recommends:
-          - kitty
           - wl-clipboard
           - xclip
           - mpv
           - gstreamer1
           - gstreamer1-plugins-base
           - gstreamer1-plugins-good
+          - gstreamer1-plugins-bad-free
           - xdg-desktop-portal-gtk
         suggests:
+          - kitty
           - whisper-cpp
       archlinux:
         recommends:
-          - kitty
           - wl-clipboard
           - xclip
           - mpv
           - gstreamer
           - gst-plugins-base
           - gst-plugins-good
+          - gst-plugins-bad
           - xdg-desktop-portal-gtk
+        suggests:
+          - kitty
     contents:
       - src: README.md
         dst: /usr/share/doc/zapterm/README.md
@@ -121,6 +130,10 @@ nfpms:
         dst: /usr/share/applications/zapterm.desktop
       - src: packaging/zapterm.svg
         dst: /usr/share/icons/hicolor/scalable/apps/zapterm.svg
+      - src: packaging/zapterm.service
+        dst: /usr/lib/systemd/user/zapterm.service
+      - src: packaging/io.github.arthurhmarinho.zapterm.metainfo.xml
+        dst: /usr/share/metainfo/io.github.arthurhmarinho.zapterm.metainfo.xml
       # Só no .deb: a chave que o apt usa para conferir o repositório do
       # zapterm (a fonte é criada pelo postinst).
       - src: packaging/zapterm-archive-keyring.gpg
@@ -150,18 +163,21 @@ aurs:
       - "gst-plugins-good: microfone, imagens e WAV"
       - "gst-plugins-bad: criar figurinhas (webp)"
       - "gst-libav: vídeos H.264"
-      - "wl-clipboard: copiar e colar (ctrl+v) texto e prints"
+      - "wl-clipboard: copiar e colar (ctrl+v) texto e prints no Wayland"
+      - "xclip: copiar e colar no X11"
       - "mpv: abrir vídeos e tocar áudio com velocidade"
       - "xdg-desktop-portal: seletor de arquivos ao anexar (com um backend: gtk, gnome, kde)"
       - "xdg-utils: abrir links e arquivos"
       - "mako: servidor de notificação (ou dunst, swaync)"
-      - "kitty: terminal com fotos e figurinhas no chat"
+      - "kitty: terminal com imagens e vídeo inline (ou ghostty, wezterm, konsole)"
     package: |-
       install -Dm755 "./zapterm" "${pkgdir}/usr/bin/zapterm"
       install -Dm644 "./LICENSE" "${pkgdir}/usr/share/licenses/zapterm-bin/LICENSE"
       install -Dm644 "./README.md" "${pkgdir}/usr/share/doc/zapterm-bin/README.md"
       install -Dm644 "./zapterm.desktop" "${pkgdir}/usr/share/applications/zapterm.desktop"
       install -Dm644 "./zapterm.svg" "${pkgdir}/usr/share/icons/hicolor/scalable/apps/zapterm.svg"
+      install -Dm644 "./zapterm.service" "${pkgdir}/usr/lib/systemd/user/zapterm.service"
+      install -Dm644 "./io.github.arthurhmarinho.zapterm.metainfo.xml" "${pkgdir}/usr/share/metainfo/io.github.arthurhmarinho.zapterm.metainfo.xml"
 
 release:
   github:

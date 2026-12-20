@@ -21,27 +21,53 @@ import (
 // Wayland só o próprio terminal define o app_id.
 var knownTerminals = [][]string{
 	{"kitty", "--class", "zapterm"},
+	{"ghostty", "--class=zapterm", "-e"},
+	{"wezterm", "start", "--class", "zapterm", "--"},
+	{"konsole", "--separate", "--qwindowtitle", "zapterm", "-e"},
+	{"ptyxis", "--new-window", "--"},
+	{"gnome-terminal", "--class=zapterm", "--"},
+	{"xfce4-terminal", "--disable-server", "-x"},
+	{"tilix", "--class=zapterm", "-e"},
+	{"mate-terminal", "--class=zapterm", "--"},
+	{"terminator", "--classname=zapterm", "-x"},
 	{"foot", "-a", "zapterm"},
 	{"alacritty", "--class", "zapterm", "-e"},
-	{"wezterm", "start", "--class", "zapterm", "--"},
-	{"ghostty", "--class=zapterm", "-e"},
 	{"xdg-terminal-exec"},
-	// Debian, Ubuntu e Mint: o terminal da área de trabalho (gnome-terminal no
-	// Cinnamon) e, por último, o que o sistema marcou como padrão.
-	{"gnome-terminal", "--class=zapterm", "--"},
 	{"x-terminal-emulator", "-e"},
 	{"xterm", "-class", "zapterm", "-e"},
 }
 
-// appClass diz como passar a classe "zapterm" a cada terminal conhecido:
-// o que acrescentar e as opções que mostram que o comando já define uma.
+// graphicTerminals: terminais com suporte ao protocolo gráfico do kitty,
+// priorizados na detecção automática para exibir fotos e figurinhas inline.
+var graphicTerminals = []string{"kitty", "ghostty", "wezterm", "konsole"}
+
+// desktopTerminals mapeia ambientes gráficos (XDG_CURRENT_DESKTOP) aos seus
+// terminais nativos.
+var desktopTerminals = []struct {
+	desktop string
+	terms   []string
+}{
+	{"KDE", []string{"konsole"}},
+	{"GNOME", []string{"ptyxis", "gnome-terminal"}},
+	{"XFCE", []string{"xfce4-terminal"}},
+	{"MATE", []string{"mate-terminal"}},
+	{"CINNAMON", []string{"gnome-terminal"}},
+}
+
+// appClass diz como passar a classe (ou título, no caso do konsole) "zapterm"
+// a cada terminal conhecido: o que acrescentar e as opções que mostram que o
+// comando já define uma.
 var appClass = map[string]struct{ add, set []string }{
 	"kitty":          {[]string{"--class", "zapterm"}, []string{"--class"}},
 	"foot":           {[]string{"-a", "zapterm"}, []string{"-a", "--app-id"}},
 	"alacritty":      {[]string{"--class", "zapterm"}, []string{"--class"}},
 	"ghostty":        {[]string{"--class=zapterm"}, []string{"--class"}},
 	"wezterm":        {[]string{"--class", "zapterm"}, []string{"--class"}}, // só depois do start
+	"konsole":        {[]string{"--qwindowtitle", "zapterm"}, []string{"--qwindowtitle"}},
 	"gnome-terminal": {[]string{"--class=zapterm"}, []string{"--class"}},
+	"tilix":          {[]string{"--class=zapterm"}, []string{"--class"}},
+	"mate-terminal":  {[]string{"--class=zapterm"}, []string{"--class"}},
+	"terminator":     {[]string{"--classname=zapterm"}, []string{"--classname"}},
 	"xterm":          {[]string{"-class", "zapterm"}, []string{"-class"}},
 }
 
@@ -82,11 +108,25 @@ const (
 )
 
 // pickTerminal devolve o comando do terminal (sem o zapterm no fim) e de
-// onde veio: 1. [interface] terminal do config; 2. $TERMINAL; 3. o primeiro
-// instalado de knownTerminals. Nos dois primeiros a classe entra por
+// onde veio: 1. [interface] terminal do config; 2. $TERMINAL; 3. terminais
+// com protocolo gráfico do kitty; 4. terminal nativo do DE (XDG_CURRENT_DESKTOP);
+// 5. restante de knownTerminals. Nos dois primeiros a classe entra por
 // withAppClass. lookPath é parâmetro para o teste não depender do que está
 // instalado.
 func pickTerminal(cfg []string, termEnv string, lookPath func(string) (string, error)) (argv []string, source string, err error) {
+	return pickTerminalDesktop(cfg, termEnv, "", lookPath)
+}
+
+func knownTerminalByName(name string) ([]string, bool) {
+	for _, t := range knownTerminals {
+		if t[0] == name {
+			return append([]string(nil), t...), true
+		}
+	}
+	return nil, false
+}
+
+func pickTerminalDesktop(cfg []string, termEnv, desktopEnv string, lookPath func(string) (string, error)) (argv []string, source string, err error) {
 	found := func(name string) bool { _, e := lookPath(name); return e == nil }
 	if len(cfg) > 0 && found(cfg[0]) {
 		return withAppClass(cfg), TermConfig, nil
@@ -96,18 +136,39 @@ func pickTerminal(cfg []string, termEnv string, lookPath func(string) (string, e
 		// sabe o que ele exige antes do comando.
 		if len(f) == 1 {
 			name := filepath.Base(f[0])
-			if _, ok := appClass[name]; ok {
-				for _, t := range knownTerminals {
-					if t[0] == name {
-						argv = append([]string(nil), t...)
-						argv[0] = f[0]
-						return argv, TermEnv, nil
-					}
+			if name != "xdg-terminal-exec" {
+				if t, ok := knownTerminalByName(name); ok {
+					t[0] = f[0]
+					return t, TermEnv, nil
 				}
 			}
 		}
 		return append(withAppClass(f), "-e"), TermEnv, nil
 	}
+	// Prioriza terminais com suporte a gráficos do kitty.
+	for _, name := range graphicTerminals {
+		if found(name) {
+			if t, ok := knownTerminalByName(name); ok {
+				return t, TermAuto, nil
+			}
+		}
+	}
+	// Depois, o terminal nativo do ambiente gráfico atual.
+	upperDE := strings.ToUpper(desktopEnv)
+	if upperDE != "" {
+		for _, entry := range desktopTerminals {
+			if strings.Contains(upperDE, entry.desktop) {
+				for _, name := range entry.terms {
+					if found(name) {
+						if t, ok := knownTerminalByName(name); ok {
+							return t, TermAuto, nil
+						}
+					}
+				}
+			}
+		}
+	}
+	// Por último, o restante de knownTerminals.
 	for _, t := range knownTerminals {
 		if found(t[0]) {
 			return append([]string(nil), t...), TermAuto, nil
@@ -119,7 +180,7 @@ func pickTerminal(cfg []string, termEnv string, lookPath func(string) (string, e
 // TerminalCommand é o terminal que o clique (notificação, widget) abre, com o
 // que está instalado agora.
 func TerminalCommand(cfg config.Config) (argv []string, source string, err error) {
-	return pickTerminal(cfg.Interface.Terminal, os.Getenv("TERMINAL"), exec.LookPath)
+	return pickTerminalDesktop(cfg.Interface.Terminal, os.Getenv("TERMINAL"), os.Getenv("XDG_CURRENT_DESKTOP"), exec.LookPath)
 }
 
 // selfExe é o caminho do zapterm para pôr no fim do comando do terminal. Se o
@@ -159,6 +220,10 @@ func CallTerminalArgv(cfg config.Config) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
+	return callTerminalArgv(argv, exe), nil
+}
+
+func callTerminalArgv(argv []string, exe string) []string {
 	if len(argv) > 0 && filepath.Base(argv[0]) == "kitty" {
 		return []string{
 			argv[0],
@@ -167,13 +232,16 @@ func CallTerminalArgv(cfg config.Config) ([]string, error) {
 			"-o", "initial_window_width=56c",
 			"-o", "initial_window_height=24c",
 			"--", exe, "call",
-		}, nil
+		}
 	}
 	out := make([]string, len(argv))
 	for i, a := range argv {
-		out[i] = strings.ReplaceAll(a, "zapterm", "zapterm-call")
+		if i > 0 {
+			a = strings.ReplaceAll(a, "zapterm", "zapterm-call")
+		}
+		out[i] = a
 	}
-	return append(out, exe, "call"), nil
+	return append(out, exe, "call")
 }
 
 // Launch troca este processo por um terminal rodando o zapterm: é o que o

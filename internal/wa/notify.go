@@ -277,7 +277,7 @@ func (d *Daemon) keepReply(chat, id, text string, cause error) {
 
 // playSound toca o som da notificação ([interface] notify_sound).
 func playSound(path string) {
-	for _, player := range []string{"pw-play", "paplay"} {
+	for _, player := range []string{"pw-play", "paplay", "aplay"} {
 		if _, err := exec.LookPath(player); err == nil {
 			_ = exec.Command(player, path).Run()
 			return

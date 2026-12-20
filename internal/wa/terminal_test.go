@@ -34,10 +34,11 @@ func TestPickTerminal(t *testing.T) {
 		{"TERMINAL com argumentos", nil, "wezterm start", []string{"wezterm"}, []string{"wezterm", "start", "--class", "zapterm", "-e"}, TermEnv, false},
 		{"TERMINAL que falta é ignorado", nil, "sumiu", []string{"foot"}, []string{"foot", "-a", "zapterm"}, TermAuto, false},
 		{"kitty primeiro", nil, "", []string{"foot", "kitty", "alacritty"}, []string{"kitty", "--class", "zapterm"}, TermAuto, false},
-		{"foot", nil, "", []string{"foot", "alacritty"}, []string{"foot", "-a", "zapterm"}, TermAuto, false},
-		{"alacritty", nil, "", []string{"alacritty", "wezterm"}, []string{"alacritty", "--class", "zapterm", "-e"}, TermAuto, false},
-		{"wezterm", nil, "", []string{"wezterm", "ghostty"}, []string{"wezterm", "start", "--class", "zapterm", "--"}, TermAuto, false},
-		{"ghostty", nil, "", []string{"ghostty", "xdg-terminal-exec"}, []string{"ghostty", "--class=zapterm", "-e"}, TermAuto, false},
+		{"ghostty vence foot e alacritty", nil, "", []string{"foot", "alacritty", "ghostty"}, []string{"ghostty", "--class=zapterm", "-e"}, TermAuto, false},
+		{"wezterm vence foot e alacritty", nil, "", []string{"foot", "alacritty", "wezterm"}, []string{"wezterm", "start", "--class", "zapterm", "--"}, TermAuto, false},
+		{"konsole vence foot e xterm", nil, "", []string{"foot", "xterm", "konsole"}, []string{"konsole", "--separate", "--qwindowtitle", "zapterm", "-e"}, TermAuto, false},
+		{"wezterm vence ghostty? não, ghostty vem antes", nil, "", []string{"wezterm", "ghostty"}, []string{"ghostty", "--class=zapterm", "-e"}, TermAuto, false},
+		{"foot vence alacritty", nil, "", []string{"foot", "alacritty"}, []string{"foot", "-a", "zapterm"}, TermAuto, false},
 		{"xdg-terminal-exec por último", nil, "", []string{"xdg-terminal-exec"}, []string{"xdg-terminal-exec"}, TermAuto, false},
 		{"gnome-terminal no Mint", nil, "", []string{"gnome-terminal", "x-terminal-emulator", "xterm"}, []string{"gnome-terminal", "--class=zapterm", "--"}, TermAuto, false},
 		{"x-terminal-emulator antes do xterm", nil, "", []string{"x-terminal-emulator", "xterm"}, []string{"x-terminal-emulator", "-e"}, TermAuto, false},
@@ -52,6 +53,8 @@ func TestPickTerminal(t *testing.T) {
 		{"config wezterm sem start", []string{"wezterm", "-e"}, "", []string{"wezterm"}, []string{"wezterm", "-e"}, TermConfig, false},
 		{"config terminal desconhecido", []string{"st", "-e"}, "", []string{"st"}, []string{"st", "-e"}, TermConfig, false},
 		{"TERMINAL com caminho", nil, "/usr/bin/foot", []string{"/usr/bin/foot"}, []string{"/usr/bin/foot", "-a", "zapterm"}, TermEnv, false},
+		{"TERMINAL ptyxis usa tabela", nil, "ptyxis", []string{"ptyxis"}, []string{"ptyxis", "--new-window", "--"}, TermEnv, false},
+		{"TERMINAL xfce4-terminal usa tabela", nil, "xfce4-terminal", []string{"xfce4-terminal"}, []string{"xfce4-terminal", "--disable-server", "-x"}, TermEnv, false},
 		{"TERMINAL xdg-terminal-exec", nil, "xdg-terminal-exec", []string{"xdg-terminal-exec"}, []string{"xdg-terminal-exec", "-e"}, TermEnv, false},
 	}
 	for _, c := range casos {
@@ -97,5 +100,50 @@ func TestSelfExe(t *testing.T) {
 	// O binário de teste existe, então é ele mesmo.
 	if exe, err := selfExe(instalados()); err != nil || exe == "" {
 		t.Fatalf("selfExe com o binário presente: %q %v", exe, err)
+	}
+}
+
+func TestPickTerminalDesktop(t *testing.T) {
+	casos := []struct {
+		nome     string
+		de       string
+		instal   []string
+		wantArgv []string
+	}{
+		{"KDE escolhe konsole", "KDE", []string{"xterm", "foot", "konsole"}, []string{"konsole", "--separate", "--qwindowtitle", "zapterm", "-e"}},
+		{"GNOME escolhe ptyxis", "GNOME", []string{"xterm", "foot", "ptyxis", "gnome-terminal"}, []string{"ptyxis", "--new-window", "--"}},
+		{"GNOME sem ptyxis escolhe gnome-terminal", "ubuntu:GNOME", []string{"xterm", "foot", "gnome-terminal"}, []string{"gnome-terminal", "--class=zapterm", "--"}},
+		{"XFCE escolhe xfce4-terminal", "XFCE", []string{"xterm", "foot", "xfce4-terminal"}, []string{"xfce4-terminal", "--disable-server", "-x"}},
+		{"MATE escolhe mate-terminal", "MATE", []string{"xterm", "foot", "mate-terminal"}, []string{"mate-terminal", "--class=zapterm", "--"}},
+		{"Cinnamon escolhe gnome-terminal", "X-Cinnamon", []string{"xterm", "foot", "gnome-terminal"}, []string{"gnome-terminal", "--class=zapterm", "--"}},
+		{"terminal gráfico vence DE nativo", "XFCE", []string{"xfce4-terminal", "kitty"}, []string{"kitty", "--class", "zapterm"}},
+		{"sem gráfico nem DE cai no fallback", "SWAY", []string{"alacritty", "xterm"}, []string{"alacritty", "--class", "zapterm", "-e"}},
+	}
+	for _, c := range casos {
+		argv, src, err := pickTerminalDesktop(nil, "", c.de, instalados(c.instal...))
+		if err != nil || src != TermAuto || !reflect.DeepEqual(argv, c.wantArgv) {
+			t.Errorf("%s: got %v %q %v, want %v", c.nome, argv, src, err, c.wantArgv)
+		}
+	}
+}
+
+func TestCallTerminalArgvNovosTerminais(t *testing.T) {
+	exe := "/usr/bin/zapterm"
+	casos := []struct {
+		argv []string
+		want []string
+	}{
+		{[]string{"konsole", "--separate", "--qwindowtitle", "zapterm", "-e"}, []string{"konsole", "--separate", "--qwindowtitle", "zapterm-call", "-e", exe, "call"}},
+		{[]string{"ptyxis", "--new-window", "--"}, []string{"ptyxis", "--new-window", "--", exe, "call"}},
+		{[]string{"xfce4-terminal", "--disable-server", "-x"}, []string{"xfce4-terminal", "--disable-server", "-x", exe, "call"}},
+		{[]string{"tilix", "--class=zapterm", "-e"}, []string{"tilix", "--class=zapterm-call", "-e", exe, "call"}},
+		{[]string{"mate-terminal", "--class=zapterm", "--"}, []string{"mate-terminal", "--class=zapterm-call", "--", exe, "call"}},
+		{[]string{"terminator", "--classname=zapterm", "-x"}, []string{"terminator", "--classname=zapterm-call", "-x", exe, "call"}},
+		{[]string{"/opt/zapterm/konsole", "--separate", "--qwindowtitle", "zapterm", "-e"}, []string{"/opt/zapterm/konsole", "--separate", "--qwindowtitle", "zapterm-call", "-e", exe, "call"}},
+	}
+	for _, c := range casos {
+		if got := callTerminalArgv(c.argv, exe); !reflect.DeepEqual(got, c.want) {
+			t.Errorf("%v: got %v, want %v", c.argv, got, c.want)
+		}
 	}
 }
