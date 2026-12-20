@@ -3,31 +3,31 @@ Hash: SHA512
 
 Architectures: amd64 arm64
 Codename: zapterm
-Date: Tue, 24 Nov 2026 18:30:46 +0000
+Date: Sun, 20 Dec 2026 06:35:35 +0000
 Description: zapterm: WhatsApp no terminal
 Label: zapterm
 Origin: zapterm
 Suite: stable
 MD5Sum:
- 03ba4864f7d7115f4411f977e8caaff6             3060 Packages
- 2b317cf6f1c1bd3d620e9ee22aa79fd3             1141 Packages.gz
- 5b70b5db0b13009230191069ec9dd37b              965 Release
+ f35fb303b34fcc47445bd2f061563139             4673 Packages
+ 77da199509bf2b102d2af490035ec0c9             1547 Packages.gz
+ f9fa17dd7cd276330230e0aac159844f             1337 Release
 SHA1:
- e306b1068e476cd281f583c4ed84a9fe51b31d84             3060 Packages
- 57d6c886a801688a180327ea936deac6749365e9             1141 Packages.gz
- 6c356cfec0437e552d40f46ea12114ed8a0b880a              965 Release
+ bd1a1ab53495072cc7b47486ca1d1800cd6c8656             4673 Packages
+ 3ebcea141543b5a49c2c916b4fea8d93e6ccbd90             1547 Packages.gz
+ fff5bd9c3846f8401ce1a61f47d562ecbfc92419             1337 Release
 SHA256:
- d2e944dfe1bcb6b9cf8f23f323f6a27dda803b7e2c0396adb08315cb9e9cbc66             3060 Packages
- b5c294caadff29a02bfcbb672fb0a6e6eedb8de660851af066949d65ef6571e0             1141 Packages.gz
- 7421643d587ac11c63aa406be2528a3586797951c9e0ba86c399427128bf8c73              965 Release
+ 85879dd81284b95d25252c7c1d7016743baf079fe3b5fce2e9f9844da54ff5fe             4673 Packages
+ b7af13fd635e857d75c88987f937acdf6ddb2fb5624ceac8f869449d7c99599f             1547 Packages.gz
+ cc6223a71d4807a72ebff2db69389d241c8316603bebf16bdb962810316d4996             1337 Release
 SHA512:
- e1da696299751762a8475ea4b397338ee4076d63e6611272263c7a2f15dbbca092cc1890a894c2ce12fd55e9e3652e6726100840fd85f3b81e5c8aa066e4f890             3060 Packages
- e027911b93fe508d89732bccd50599fb1f7c4568d80a856b52280cb41dabf8fe2cdd9db326ea08b7d50707539a4c3dac4e76d2b5135ced3b9b64fd51c2c458df             1141 Packages.gz
- 9160f584ef8554a73734d9ed3b938893a8ff422996d7c75c6a76679d6314d81e7c54fd4e09182046ff0c5006da34e3c8381ce262f2cff0bca60c2d5a14834a17              965 Release
+ fc48d819014854681be095fa8b810aa08d2e694bd36de2877d7c3f6f36f0f3bcbe6f1d6f2fd95a89506a99a4fa89686949583df7da5f601b3195f45cc3f5f0c4             4673 Packages
+ 81f0f566d0a32123f29cf60741e87a506e4d252d13fd317112e93bf5979c58a7aba55ea5a1d7338292c4c46d38f623133fe78851486c58906ccbbf0a0a4d4036             1547 Packages.gz
+ 60b6d27218805c6eadf3d3c6762633e501b72a896811bdfaca6c5966f3b9820443dddaa37ca30d6788bd276f1bda93b4ee2e88a52bf69966b98e2ec33579c995             1337 Release
 -----BEGIN PGP SIGNATURE-----
 
-iHUEARYKAB0WIQRxEBI8cr32LX2tvi1cB/lAkh2h6QUCawXX1gAKCRBcB/lAkh2h
-6UZxAP9MIlOZN/T30YzZKukoi4yAmYM5S2chO2fovhqyMqvUiQEAxH1xB8LNIBZY
-4vk//qDgB3fFsj3czVSj9sdhszfX/As=
-=Re06
+iHUEARYKAB0WIQRxEBI8cr32LX2tvi1cB/lAkh2h6QUCayd3NwAKCRBcB/lAkh2h
+6bSkAQCq+yd2ntu/Q1jmNdkr6kjdbDHb8vMj1X1id/3Z6FZhmQD9FBbW5Q6Tdyqo
+3N0YuFs73DFkqb3wEvscJJMGW1GbUwQ=
+=n/4s
 -----END PGP SIGNATURE-----

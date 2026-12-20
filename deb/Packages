@@ -62,3 +62,37 @@ SHA512: 8ffb90a086742113e09df87dd72487fcdaef5a60bb0fa9f1d6e5ea191401440d87e63862
 Homepage: https://github.com/arthurhmarinho/zapterm
 Description: Cliente de WhatsApp para o terminal.
 
+Package: zapterm
+Architecture: amd64
+Version: 0.2.0
+Priority: optional
+Maintainer: Arthur H Marinho <ykhalloween4@gmail.com>
+Installed-Size: 27418
+Recommends: wl-clipboard, xclip, mpv, gstreamer1.0-tools, gstreamer1.0-plugins-base, gstreamer1.0-plugins-good, gstreamer1.0-plugins-bad, gstreamer1.0-pulseaudio, xdg-desktop-portal-gtk
+Suggests: kitty
+Filename: ./zapterm_0.2.0_linux_amd64.deb
+Size: 10572460
+MD5sum: c076c13e005d32d4d2958c0d22c2bbcb
+SHA1: 3639de0383bdbc51ea2cacdb1dd11ce43d6a7d0b
+SHA256: dbabc4bffd275aad2727e203ee42800b75f6697d90f52a6dab63cb5cfdb8baea
+SHA512: 1eda07c53b83b693b345f96ec6d10790eba5190f8e66839192bacd40b02374fb65aaa0563eff40d73623f67264c8e8ef8b171ed2b0533de45908beb3f11047e8
+Homepage: https://github.com/arthurhmarinho/zapterm
+Description: Cliente de WhatsApp para o terminal.
+
+Package: zapterm
+Architecture: arm64
+Version: 0.2.0
+Priority: optional
+Maintainer: Arthur H Marinho <ykhalloween4@gmail.com>
+Installed-Size: 25798
+Recommends: wl-clipboard, xclip, mpv, gstreamer1.0-tools, gstreamer1.0-plugins-base, gstreamer1.0-plugins-good, gstreamer1.0-plugins-bad, gstreamer1.0-pulseaudio, xdg-desktop-portal-gtk
+Suggests: kitty
+Filename: ./zapterm_0.2.0_linux_arm64.deb
+Size: 9730230
+MD5sum: 3c457d316b504fe1eb315e4932449d76
+SHA1: 1007f3a978e64fc9292216a702ce654f161de903
+SHA256: ecbd8a873a3175ed83a71b4d20645dc719614699c38694ecb780fa67b3778a03
+SHA512: 363f92df06a327545c52faa79f8073fe24d55026efa2aefa6088cfa7fe19ad795b4fa119fa762d410914a2a276d1f43e1bb881b63f67b1259a3a3ffc1f560a57
+Homepage: https://github.com/arthurhmarinho/zapterm
+Description: Cliente de WhatsApp para o terminal.
+
