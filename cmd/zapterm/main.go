@@ -16,6 +16,7 @@
 //	zapterm open             traz a TUI para frente, ou abre uma (clique no widget)
 //	zapterm stop             encerra o daemon (as conversas ficam; a conexão com o WhatsApp cai)
 //	zapterm restart          reinicia o daemon (vale para mudanças de [privacy] e para atualizações)
+//	zapterm autostart [on|off|status]  liga/desliga ou consulta o início automático do daemon (XDG)
 //	zapterm launch           abre o zapterm numa janela de terminal (o atalho do menu usa)
 //	zapterm call             abre a janela compacta da ligação ativa
 //	zapterm doctor           confere o que o sistema tem e o que falta (com o pacote em cada distro)
@@ -100,6 +101,8 @@ func run(args []string) error {
 		return stopCmd()
 	case "restart":
 		return restartCmd()
+	case "autostart":
+		return autostartCmd(args)
 	case "launch":
 		cfg, _ := config.Load()
 		return wa.Launch(cfg)
@@ -136,6 +139,7 @@ uso: zapterm [comando]
   open                       traz a TUI para frente, ou abre uma (clique no widget)
   stop                       encerra o daemon (as conversas ficam; a conexão com o WhatsApp cai)
   restart                    reinicia o daemon (vale para mudanças de [privacy] e para atualizações)
+  autostart [on|off|status]  liga, desliga ou consulta o início automático do daemon (XDG)
   launch                     abre o zapterm numa janela de terminal (o atalho do menu usa)
   call                       abre a janela compacta da ligação ativa
   doctor                     confere o que o sistema tem e o que falta (com o pacote em cada distro)
@@ -181,6 +185,44 @@ func restartCmd() error {
 		fmt.Println("daemon reiniciado")
 	}
 	return nil
+}
+
+func autostartCmd(args []string) error {
+	action := "status"
+	if len(args) > 0 {
+		action = args[0]
+	}
+	switch action {
+	case "on":
+		p, err := daemonctl.AutostartOn()
+		if err != nil {
+			return err
+		}
+		fmt.Println("autostart ativado:", p)
+		return nil
+	case "off":
+		p, err := daemonctl.AutostartOff()
+		if err != nil {
+			return err
+		}
+		fmt.Println("autostart desativado:", p)
+		return nil
+	case "status":
+		st, err := daemonctl.AutostartStatus()
+		if err != nil {
+			return err
+		}
+		if st.XDGEnabled {
+			fmt.Println("XDG autostart: ativo (" + st.Path + ")")
+		} else {
+			fmt.Println("XDG autostart: inativo (" + st.Path + ")")
+		}
+		if st.SystemdEnabled {
+			fmt.Println("systemd user: ativo (zapterm.service)")
+		}
+		return nil
+	}
+	return fmt.Errorf("uso: zapterm autostart [on|off|status]")
 }
 
 func versionCmd() {

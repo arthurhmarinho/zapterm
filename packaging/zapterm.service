@@ -1,0 +1,13 @@
+[Unit]
+Description=zapterm WhatsApp daemon
+After=network-online.target graphical-session.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/zapterm daemon
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=default.target
