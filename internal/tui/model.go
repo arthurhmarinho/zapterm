@@ -146,13 +146,13 @@ type model struct {
 	// Chamadas vivas, pela linha delas na conversa (ipc.Call.Msg).
 	// endedCalls: as que terminaram desde o último pedido de "calls", para a
 	// resposta dele não trazer de volta uma chamada que já acabou.
-	liveCalls   map[string]ipc.Call
-	endedCalls  map[string]bool
-	callTicking bool // há um callTickMsg marcado
-	canCall     bool // o daemon liga e atende ([calls] answer)
-	sync        *ipc.SyncProgress
-	syncFrame   int
-	syncTicking bool
+	liveCalls      map[string]ipc.Call
+	endedCalls     map[string]bool
+	callTicking    bool // há um callTickMsg marcado
+	canCall        bool // o daemon liga e atende ([calls] answer)
+	sync           *ipc.SyncProgress
+	syncFrame      int
+	syncTicking    bool
 	callArmed      string    // conversa para a qual falta confirmar a ligação
 	callArmedAt    time.Time // quando o primeiro clique foi dado
 	callArmedVideo bool      // se a confirmação armada é para chamada de vídeo

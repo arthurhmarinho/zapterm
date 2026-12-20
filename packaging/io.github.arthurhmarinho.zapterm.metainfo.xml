@@ -31,4 +31,11 @@
     <keyword>tui</keyword>
   </keywords>
   <content_rating type="oars-1.1" />
+  <releases>
+    <release version="0.2.0" date="2026-12-20">
+      <description>
+        <p>Chamadas de voz e vídeo 1:1 com janela dedicada, vídeo inline no terminal, figurinhas com áudio, notificações com foto/ícone, sincronização otimizada e suporte ampliado a terminais e ambientes Linux.</p>
+      </description>
+    </release>
+  </releases>
 </component>

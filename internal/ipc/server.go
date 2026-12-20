@@ -23,9 +23,9 @@ type Server struct {
 	origInfo os.FileInfo
 	handle   Handler
 	log      *slog.Logger
-	mu      sync.Mutex
-	clients map[*conn]struct{}
-	lastID  uint64
+	mu       sync.Mutex
+	clients  map[*conn]struct{}
+	lastID   uint64
 
 	qmu    sync.Mutex
 	queues map[string][]func() // envios de texto à espera, por conversa

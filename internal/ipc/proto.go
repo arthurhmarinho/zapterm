@@ -19,101 +19,101 @@ const ProtoVersion = 1
 
 // Operações aceitas pelo daemon.
 const (
-	OpHello       = "hello"        // versão do daemon (Hello); vale também sem sessão
-	OpShutdown    = "shutdown"     // encerra o daemon, sem desconectar do WhatsApp; vale também sem sessão
-	OpStatus      = "status"       // estado da conexão
-	OpChats       = "chats"        // lista de chats, mais recente primeiro
-	OpMessages    = "messages"     // mensagens de um chat
-	OpSend        = "send"         // envia texto
-	OpRead        = "read"         // marca o chat como lido
-	OpViewing     = "viewing"      // chat aberto numa TUI em foco ("" = nenhum); suprime notificação
-	OpMedia       = "media"        // baixa a mídia da mensagem Msg (ou devolve do cache)
-	OpAvatar      = "avatar"       // foto de perfil de Chat (pessoa ou grupo); null = sem foto
-	OpSendImage   = "send_image"   // envia a imagem em Path com legenda Text
-	OpStickers    = "stickers"     // favoritas do celular (Text "recent": as das conversas), para o seletor
-	OpSendSticker = "send_sticker" // reenvia a figurinha da mensagem SrcChat/Msg em Chat
-	OpSendAudio   = "send_audio"   // envia o OGG/Opus em Path como mensagem de voz
-	OpSendFile    = "send_file"    // envia o arquivo em Path (foto, vídeo, áudio ou documento)
-	OpReact       = "react"        // reage à mensagem Msg com o emoji em Text ("" remove)
-	OpTyping      = "typing"       // Text: "composing", "recording" ou "paused" em Chat
-	OpRevoke      = "revoke"       // apaga para todos a sua mensagem Msg
-	OpMsgInfo     = "msg_info"     // dados da mensagem Msg: quem recebeu, leu, ouviu e reagiu
-	OpSendAlbum   = "send_album"   // fotos e vídeos (Paths) como um álbum; legenda (Text) no primeiro
-	OpSendPoll    = "send_poll"    // enquete: Text pergunta, Options opções, Seconds 1 = uma escolha só
-	OpSendEvent   = "send_event"   // evento: Text nome, Before início (unix ms), Options [descrição, local]
-	OpSendContact = "send_contact" // contato: Msg o JID da pessoa, Text o nome
-	OpAmAdmin     = "am_admin"     // você é admin do grupo Chat? (bool)
-	OpGroupState  = "group_state"  // o grupo Chat é só de admins? você é um? (GroupState)
-	OpContacts    = "contacts"     // quem está na agenda e não tem conversa ([]Chat)
-	OpGroupByLink = "group_link"   // dados do grupo de um link de convite (Text); GroupPreview
-	OpJoinLink    = "join_link"    // entra no grupo do link (Text); devolve o JID
-	OpGroupMember = "group_member" // Text "promote|demote|remove" no participante Msg (JID cru) do grupo Chat
-	OpInviteLink  = "invite_link"  // link de convite do grupo Chat (Text "reset" gera outro)
-	OpPin         = "pin"          // fixa a mensagem Msg por Seconds (0 = desafixa)
-	OpPins        = "pins"         // mensagens fixadas do Chat
-	OpKeep        = "keep"         // salva (Text "1") ou deixa de salvar ("0") a temporária Msg na conversa
-	OpStar        = "star"         // favorita (Text "1") ou desfavorita ("0") a mensagem Msg
-	OpStarred     = "starred"      // mensagens favoritas de todas as conversas ([]SearchHit)
-	OpDeleteMe    = "delete_me"    // apaga só para você a mensagem Msg (sincroniza com o celular)
-	OpEdit        = "edit"         // troca o texto da sua mensagem Msg por Text
-	OpForward     = "forward"      // encaminha SrcChat/Msg para Chat
-	OpMembers     = "members"      // participantes de um grupo, para o "@"
-	OpChatAction  = "chat_action"  // Text: pin, unpin, archive, unarchive, mute8h, mute1w, muteforever, unmute, read
-	OpCheckNumber = "check_number" // Text: telefone com DDI; devolve o chat se tiver WhatsApp
-	OpSearch      = "search"       // procura Text no texto das mensagens (sem acento/maiúscula)
-	OpProfile     = "profile"      // perfil do chat: foto grande, recado/descrição, participantes, mídia
-	OpGallery     = "gallery"      // mídia, docs, links ou áudios do chat (Text = aba), em páginas
-	OpPollVote    = "poll_vote"    // vota na enquete Msg do Chat com Options (vazio tira o voto)
-	OpRefetch     = "refetch"      // pede ao celular o histórico anterior a Before (recupera mídia antiga)
-	OpUnread      = "unread"       // resumo de não lidas (para a barra)
-	OpShowUI      = "show_ui"      // traz a TUI para frente, ou abre uma
-	OpRejectCall  = "reject_call"  // recusa a chamada tocando da linha Msg no Chat
-	OpCalls       = "calls"        // chamadas vivas: tocando ou atendidas ([]Call)
-	OpAnswerCall  = "answer_call"  // atende a chamada tocando da linha Msg no Chat; ela desliga se esta conexão cair
-	OpHangupCall  = "hangup_call"  // desliga a ligação daqui (ou cancela a que está chamando)
+	OpHello              = "hello"                // versão do daemon (Hello); vale também sem sessão
+	OpShutdown           = "shutdown"             // encerra o daemon, sem desconectar do WhatsApp; vale também sem sessão
+	OpStatus             = "status"               // estado da conexão
+	OpChats              = "chats"                // lista de chats, mais recente primeiro
+	OpMessages           = "messages"             // mensagens de um chat
+	OpSend               = "send"                 // envia texto
+	OpRead               = "read"                 // marca o chat como lido
+	OpViewing            = "viewing"              // chat aberto numa TUI em foco ("" = nenhum); suprime notificação
+	OpMedia              = "media"                // baixa a mídia da mensagem Msg (ou devolve do cache)
+	OpAvatar             = "avatar"               // foto de perfil de Chat (pessoa ou grupo); null = sem foto
+	OpSendImage          = "send_image"           // envia a imagem em Path com legenda Text
+	OpStickers           = "stickers"             // favoritas do celular (Text "recent": as das conversas), para o seletor
+	OpSendSticker        = "send_sticker"         // reenvia a figurinha da mensagem SrcChat/Msg em Chat
+	OpSendAudio          = "send_audio"           // envia o OGG/Opus em Path como mensagem de voz
+	OpSendFile           = "send_file"            // envia o arquivo em Path (foto, vídeo, áudio ou documento)
+	OpReact              = "react"                // reage à mensagem Msg com o emoji em Text ("" remove)
+	OpTyping             = "typing"               // Text: "composing", "recording" ou "paused" em Chat
+	OpRevoke             = "revoke"               // apaga para todos a sua mensagem Msg
+	OpMsgInfo            = "msg_info"             // dados da mensagem Msg: quem recebeu, leu, ouviu e reagiu
+	OpSendAlbum          = "send_album"           // fotos e vídeos (Paths) como um álbum; legenda (Text) no primeiro
+	OpSendPoll           = "send_poll"            // enquete: Text pergunta, Options opções, Seconds 1 = uma escolha só
+	OpSendEvent          = "send_event"           // evento: Text nome, Before início (unix ms), Options [descrição, local]
+	OpSendContact        = "send_contact"         // contato: Msg o JID da pessoa, Text o nome
+	OpAmAdmin            = "am_admin"             // você é admin do grupo Chat? (bool)
+	OpGroupState         = "group_state"          // o grupo Chat é só de admins? você é um? (GroupState)
+	OpContacts           = "contacts"             // quem está na agenda e não tem conversa ([]Chat)
+	OpGroupByLink        = "group_link"           // dados do grupo de um link de convite (Text); GroupPreview
+	OpJoinLink           = "join_link"            // entra no grupo do link (Text); devolve o JID
+	OpGroupMember        = "group_member"         // Text "promote|demote|remove" no participante Msg (JID cru) do grupo Chat
+	OpInviteLink         = "invite_link"          // link de convite do grupo Chat (Text "reset" gera outro)
+	OpPin                = "pin"                  // fixa a mensagem Msg por Seconds (0 = desafixa)
+	OpPins               = "pins"                 // mensagens fixadas do Chat
+	OpKeep               = "keep"                 // salva (Text "1") ou deixa de salvar ("0") a temporária Msg na conversa
+	OpStar               = "star"                 // favorita (Text "1") ou desfavorita ("0") a mensagem Msg
+	OpStarred            = "starred"              // mensagens favoritas de todas as conversas ([]SearchHit)
+	OpDeleteMe           = "delete_me"            // apaga só para você a mensagem Msg (sincroniza com o celular)
+	OpEdit               = "edit"                 // troca o texto da sua mensagem Msg por Text
+	OpForward            = "forward"              // encaminha SrcChat/Msg para Chat
+	OpMembers            = "members"              // participantes de um grupo, para o "@"
+	OpChatAction         = "chat_action"          // Text: pin, unpin, archive, unarchive, mute8h, mute1w, muteforever, unmute, read
+	OpCheckNumber        = "check_number"         // Text: telefone com DDI; devolve o chat se tiver WhatsApp
+	OpSearch             = "search"               // procura Text no texto das mensagens (sem acento/maiúscula)
+	OpProfile            = "profile"              // perfil do chat: foto grande, recado/descrição, participantes, mídia
+	OpGallery            = "gallery"              // mídia, docs, links ou áudios do chat (Text = aba), em páginas
+	OpPollVote           = "poll_vote"            // vota na enquete Msg do Chat com Options (vazio tira o voto)
+	OpRefetch            = "refetch"              // pede ao celular o histórico anterior a Before (recupera mídia antiga)
+	OpUnread             = "unread"               // resumo de não lidas (para a barra)
+	OpShowUI             = "show_ui"              // traz a TUI para frente, ou abre uma
+	OpRejectCall         = "reject_call"          // recusa a chamada tocando da linha Msg no Chat
+	OpCalls              = "calls"                // chamadas vivas: tocando ou atendidas ([]Call)
+	OpAnswerCall         = "answer_call"          // atende a chamada tocando da linha Msg no Chat; ela desliga se esta conexão cair
+	OpHangupCall         = "hangup_call"          // desliga a ligação daqui (ou cancela a que está chamando)
 	OpStartCall          = "start_call"           // liga (voz, ou Text "video") para a pessoa de Chat; a ligação desliga se esta conexão cair
 	OpMuteCall           = "mute_call"            // Text "1" liga o mudo da ligação atendida aqui, "0" desliga
 	OpCallVideo          = "call_video"           // Text "1" liga a câmera (ou faz upgrade áudio→vídeo), "0" desliga
 	OpCallAddParticipant = "call_add_participant" // convida Chat (JID de pessoa) para a ligação ativa
-	OpNewGroup    = "new_group"    // cria o grupo Text com os participantes Options (JIDs); devolve o JID
-	OpGroupSet    = "group_set"    // muda Text (name, topic, photo, announce, locked, approval, addmode, approve, reject) do grupo Chat para Options[0]
-	OpGroupReqs   = "group_reqs"   // pedidos para entrar no grupo Chat ([]ProfileMember)
-	OpTranscribe  = "transcribe"   // transcreve o áudio Msg do Chat com o whisper.cpp; devolve o texto
-	OpChannelDir  = "channel_dir"  // canais recomendados, filtrados por Text (ou o canal do link em Text) ([]Channel)
-	OpFollow      = "follow"       // segue o canal Chat (Text = nome, para a lista)
-	OpNewChannel  = "new_channel"  // cria o canal Text com a descrição Options[0]; devolve o JID
-	OpStatuses    = "statuses"     // status das últimas 24 h ([]Message, do mais antigo ao mais novo)
-	OpViewStatus  = "view_status"  // marca como vistos os status Options de Chat (quem postou)
-	OpPostStatus  = "post_status"  // publica o status de texto Text, ou a foto/vídeo MP4 em Path com a legenda Text
-	OpAudience    = "audience"     // quem vai ver o que você publicar no status (Audience)
-	OpDelStatus   = "del_status"   // apaga para todos o seu status Msg
-	OpEventRSVP   = "event_rsvp"   // responde ao evento Msg do Chat: Text going, maybe ou not_going
-	OpSubGroups   = "sub_groups"   // grupos da comunidade do grupo Chat ([]SubGroup)
-	OpLists       = "lists"        // listas do celular ([]List)
-	OpMe          = "me"           // seu nome, número, recado e privacidade (Me)
-	OpSetMe       = "set_me"       // Text "name", "about", "photo" (arquivo; "" tira) ou "privacy:<tipo>"; Options[0] o valor novo
-	OpLogout      = "logout"       // desconecta este computador do WhatsApp (some de Aparelhos conectados) e encerra o daemon; as mensagens ficam
-	OpSentCheck   = "sent_check"   // quais dos IDs em Options já são mensagens suas no Chat ([]string)
-	OpPairPhone   = "pair_phone"   // sem sessão: pede o código de 8 letras para o número Text (só dígitos); devolve o código
+	OpNewGroup           = "new_group"            // cria o grupo Text com os participantes Options (JIDs); devolve o JID
+	OpGroupSet           = "group_set"            // muda Text (name, topic, photo, announce, locked, approval, addmode, approve, reject) do grupo Chat para Options[0]
+	OpGroupReqs          = "group_reqs"           // pedidos para entrar no grupo Chat ([]ProfileMember)
+	OpTranscribe         = "transcribe"           // transcreve o áudio Msg do Chat com o whisper.cpp; devolve o texto
+	OpChannelDir         = "channel_dir"          // canais recomendados, filtrados por Text (ou o canal do link em Text) ([]Channel)
+	OpFollow             = "follow"               // segue o canal Chat (Text = nome, para a lista)
+	OpNewChannel         = "new_channel"          // cria o canal Text com a descrição Options[0]; devolve o JID
+	OpStatuses           = "statuses"             // status das últimas 24 h ([]Message, do mais antigo ao mais novo)
+	OpViewStatus         = "view_status"          // marca como vistos os status Options de Chat (quem postou)
+	OpPostStatus         = "post_status"          // publica o status de texto Text, ou a foto/vídeo MP4 em Path com a legenda Text
+	OpAudience           = "audience"             // quem vai ver o que você publicar no status (Audience)
+	OpDelStatus          = "del_status"           // apaga para todos o seu status Msg
+	OpEventRSVP          = "event_rsvp"           // responde ao evento Msg do Chat: Text going, maybe ou not_going
+	OpSubGroups          = "sub_groups"           // grupos da comunidade do grupo Chat ([]SubGroup)
+	OpLists              = "lists"                // listas do celular ([]List)
+	OpMe                 = "me"                   // seu nome, número, recado e privacidade (Me)
+	OpSetMe              = "set_me"               // Text "name", "about", "photo" (arquivo; "" tira) ou "privacy:<tipo>"; Options[0] o valor novo
+	OpLogout             = "logout"               // desconecta este computador do WhatsApp (some de Aparelhos conectados) e encerra o daemon; as mensagens ficam
+	OpSentCheck          = "sent_check"           // quais dos IDs em Options já são mensagens suas no Chat ([]string)
+	OpPairPhone          = "pair_phone"           // sem sessão: pede o código de 8 letras para o número Text (só dígitos); devolve o código
 )
 
 // Eventos empurrados pelo daemon sem pedido.
 const (
-	EvMessage  = "message"  // mensagem nova (recebida ou enviada por outro aparelho)
-	EvChat     = "chat"     // chat mudou (nome, não lidas, última mensagem)
-	EvStatus   = "status"   // conectou, desconectou, sincronizando
-	EvReload   = "reload"   // muita coisa mudou (history sync): recarregue a lista
-	EvUpdate   = "update"   // mensagem existente mudou (editada, apagada, reação, recibo)
-	EvPresence = "presence" // digitando, gravando, online, visto por último
-	EvOpen     = "open"     // abra este chat (clique na notificação)
-	EvPins     = "pins"     // mudaram as fixadas do chat (Data: o JID)
-	EvAvatar   = "avatar"   // foto de perfil mudou (AvatarChange): peça de novo
-	EvStatuses = "statuses" // os status mudaram: recarregue (OpStatuses)
-	EvNames    = "names"    // nomes que podem ter mudado (Data: JID → nome)
-	EvGroup    = "group"    // participantes ou ajustes do grupo mudaram (Data: o JID)
-	EvMe       = "me"       // a sua privacidade mudou em outro aparelho
-	EvOutbox   = "outbox"   // um envio não saiu e ficou no outbox da conta (Data: o JID): leia de novo
-	EvCleared  = "cleared"  // conversa limpa (Data: o JID): recarregue as mensagens
+	EvMessage   = "message"    // mensagem nova (recebida ou enviada por outro aparelho)
+	EvChat      = "chat"       // chat mudou (nome, não lidas, última mensagem)
+	EvStatus    = "status"     // conectou, desconectou, sincronizando
+	EvReload    = "reload"     // muita coisa mudou (history sync): recarregue a lista
+	EvUpdate    = "update"     // mensagem existente mudou (editada, apagada, reação, recibo)
+	EvPresence  = "presence"   // digitando, gravando, online, visto por último
+	EvOpen      = "open"       // abra este chat (clique na notificação)
+	EvPins      = "pins"       // mudaram as fixadas do chat (Data: o JID)
+	EvAvatar    = "avatar"     // foto de perfil mudou (AvatarChange): peça de novo
+	EvStatuses  = "statuses"   // os status mudaram: recarregue (OpStatuses)
+	EvNames     = "names"      // nomes que podem ter mudado (Data: JID → nome)
+	EvGroup     = "group"      // participantes ou ajustes do grupo mudaram (Data: o JID)
+	EvMe        = "me"         // a sua privacidade mudou em outro aparelho
+	EvOutbox    = "outbox"     // um envio não saiu e ficou no outbox da conta (Data: o JID): leia de novo
+	EvCleared   = "cleared"    // conversa limpa (Data: o JID): recarregue as mensagens
 	EvCall      = "call"       // uma chamada mudou de estado (Data: Call)
 	EvCallFrame = "call_frame" // novo quadro PNG do vídeo da chamada ativa (Data: CallFrame)
 )
