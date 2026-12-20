@@ -249,3 +249,17 @@ func TestCheckDatabasesComArquivosDeVerdade(t *testing.T) {
 		t.Fatalf("arquivo lixo passou: %+v", cs[0])
 	}
 }
+
+func TestVideoH264AceitaOpenh264dec(t *testing.T) {
+	e := tudo()
+	e.GstElement = func(n string) bool { return n != "avdec_h264" }
+	l, okH264 := linhaDe(Check(e), "GStreamer: vídeo H.264")
+	if !okH264 || l.st != ok || l.detail != "openh264dec" {
+		t.Fatalf("esperava ok com openh264dec, veio %+v", l)
+	}
+	e.GstElement = func(n string) bool { return n != "avdec_h264" && n != "openh264dec" }
+	l, _ = linhaDe(Check(e), "GStreamer: vídeo H.264")
+	if l.st != falta {
+		t.Fatalf("sem nenhum decoder H.264 deveria faltar, veio %+v", l)
+	}
+}

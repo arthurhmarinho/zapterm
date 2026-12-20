@@ -143,10 +143,14 @@ type line struct {
 }
 
 // Pacotes por distro. Vazio = não existe pacote com esse nome lá.
-type pkgs struct{ arch, deb, fedora string }
+type pkgs struct{ arch, deb, fedora, void string }
 
 func (p pkgs) String() string {
-	return fmt.Sprintf("Arch: %s · Debian/Ubuntu: %s · Fedora: %s", orDash(p.arch), orDash(p.deb), orDash(p.fedora))
+	s := fmt.Sprintf("Arch: %s · Debian/Ubuntu: %s · Fedora: %s", orDash(p.arch), orDash(p.deb), orDash(p.fedora))
+	if p.void != "" {
+		s += " · Void: " + p.void
+	}
+	return s
 }
 
 func orDash(s string) string {
@@ -160,20 +164,21 @@ func orDash(s string) string {
 var gstGroups = []struct {
 	what     string
 	elements []string
+	anyOf    bool // true = basta um elemento da lista estar presente
 	pkg      pkgs
 }{
-	{"GStreamer: voz (Opus/Ogg)", []string{"opusenc", "opusdec", "oggmux", "oggdemux", "rawaudioparse", "audioconvert", "audioresample"},
-		pkgs{"gst-plugins-base", "gstreamer1.0-plugins-base", "gstreamer1-plugins-base"}},
-	{"GStreamer: decodificar mídia", []string{"decodebin", "playbin", "videoconvert", "videorate", "videoscale"},
-		pkgs{"gst-plugins-base", "gstreamer1.0-plugins-base", "gstreamer1-plugins-base"}},
-	{"GStreamer: microfone", []string{"pulsesrc"},
-		pkgs{"gst-plugins-good (e pipewire-pulse ou pulseaudio)", "gstreamer1.0-pulseaudio", "gstreamer1-plugins-good (e pipewire-pulseaudio)"}},
-	{"GStreamer: imagens e WAV", []string{"pngenc", "pngdec", "multifilesink", "wavenc"},
-		pkgs{"gst-plugins-good", "gstreamer1.0-plugins-good", "gstreamer1-plugins-good"}},
-	{"GStreamer: criar figurinhas (webp)", []string{"webpenc"},
-		pkgs{"gst-plugins-bad", "gstreamer1.0-plugins-bad", "gstreamer1-plugins-bad-free"}},
-	{"GStreamer: vídeo H.264", []string{"avdec_h264"},
-		pkgs{"gst-libav", "gstreamer1.0-libav", "gstreamer1-libav (RPM Fusion)"}},
+	{"GStreamer: voz (Opus/Ogg)", []string{"opusenc", "opusdec", "oggmux", "oggdemux", "rawaudioparse", "audioconvert", "audioresample"}, false,
+		pkgs{"gst-plugins-base", "gstreamer1.0-plugins-base", "gstreamer1-plugins-base", "gst-plugins-base1"}},
+	{"GStreamer: decodificar mídia", []string{"decodebin", "playbin", "videoconvert", "videorate", "videoscale"}, false,
+		pkgs{"gst-plugins-base", "gstreamer1.0-plugins-base", "gstreamer1-plugins-base", "gst-plugins-base1"}},
+	{"GStreamer: microfone", []string{"pulsesrc"}, false,
+		pkgs{"gst-plugins-good (e pipewire-pulse ou pulseaudio)", "gstreamer1.0-pulseaudio", "gstreamer1-plugins-good (e pipewire-pulseaudio)", "gst-plugins-good1 (e pipewire)"}},
+	{"GStreamer: imagens e WAV", []string{"pngenc", "pngdec", "multifilesink", "wavenc"}, false,
+		pkgs{"gst-plugins-good", "gstreamer1.0-plugins-good", "gstreamer1-plugins-good", "gst-plugins-good1"}},
+	{"GStreamer: criar figurinhas (webp)", []string{"webpenc"}, false,
+		pkgs{"gst-plugins-bad", "gstreamer1.0-plugins-bad", "gstreamer1-plugins-bad-free", "gst-plugins-bad1"}},
+	{"GStreamer: vídeo H.264", []string{"avdec_h264", "openh264dec"}, true,
+		pkgs{"gst-libav", "gstreamer1.0-libav", "gstreamer1-libav (RPM Fusion) ou gstreamer1-plugin-openh264", "gst-plugins-bad1"}},
 }
 
 // Run confere tudo e escreve o relatório em w.
@@ -202,7 +207,7 @@ func Check(e Env) []line {
 		add(line{ok, "terminal com gráficos", "fotos e figurinhas aparecem no chat", ""})
 	default:
 		add(line{falta, "terminal com gráficos", "fotos e figurinhas viram texto",
-			"use o kitty (TERM=xterm-kitty); em outro terminal ZAPTERM_IMAGES=1 força, se ele aceitar o protocolo do kitty"})
+			"use kitty, ghostty, wezterm ou konsole; em outro terminal ZAPTERM_IMAGES=1 força, se ele aceitar o protocolo do kitty"})
 	}
 	add(line{dica, "Nerd Font", "ícones da lista e dos balões",
 		"não dá para conferir daqui: instale uma em nerdfonts.com e use no terminal; sem ela, ZAPTERM_NERDFONT=0 ou nerd_font = false no config troca por texto"})
@@ -212,13 +217,13 @@ func Check(e Env) []line {
 		bin, what string
 		pkg       pkgs
 	}{
-		{"gst-launch-1.0", "tocar, gravar e converter áudio, vídeo e figurinhas", pkgs{"gstreamer", "gstreamer1.0-tools", "gstreamer1"}},
-		{"gst-discoverer-1.0", "tamanho e duração de vídeo e áudio ao anexar", pkgs{"gstreamer", "gstreamer1.0-tools", "gstreamer1"}},
+		{"gst-launch-1.0", "tocar, gravar e converter áudio, vídeo e figurinhas", pkgs{"gstreamer", "gstreamer1.0-tools", "gstreamer1", "gstreamer1"}},
+		{"gst-discoverer-1.0", "tamanho e duração de vídeo e áudio ao anexar", pkgs{"gstreamer", "gstreamer1.0-tools", "gstreamer1", "gstreamer1"}},
 	} {
 		out = append(out, binLine(e, t.bin, t.what, t.pkg))
 	}
 	if _, err := e.LookPath("gst-inspect-1.0"); err != nil {
-		add(line{falta, "gst-inspect-1.0", "conferir os plugins do GStreamer", pkgs{"gstreamer", "gstreamer1.0-tools", "gstreamer1"}.String()})
+		add(line{falta, "gst-inspect-1.0", "conferir os plugins do GStreamer", pkgs{"gstreamer", "gstreamer1.0-tools", "gstreamer1", "gstreamer1"}.String()})
 	} else {
 		out = append(out, gstLines(e)...)
 	}
@@ -229,10 +234,10 @@ func Check(e Env) []line {
 			{"wl-copy", "copiar mensagem e link"},
 			{"wl-paste", "colar print e texto com ctrl+v"},
 		} {
-			out = append(out, binLine(e, b.bin, b.what, pkgs{"wl-clipboard", "wl-clipboard", "wl-clipboard"}))
+			out = append(out, binLine(e, b.bin, b.what, pkgs{"wl-clipboard", "wl-clipboard", "wl-clipboard", "wl-clipboard"}))
 		}
 	} else {
-		out = append(out, binLine(e, "xclip", "copiar mensagem e link, colar print e texto com ctrl+v (X11)", pkgs{"xclip", "xclip", "xclip"}))
+		out = append(out, binLine(e, "xclip", "copiar mensagem e link, colar print e texto com ctrl+v (X11)", pkgs{"xclip", "xclip", "xclip", "xclip"}))
 	}
 
 	// D-Bus.
@@ -248,12 +253,14 @@ func Check(e Env) []line {
 		add(line{ok, "pw-play", "som da notificação", ""})
 	} else if _, err := e.LookPath("paplay"); err == nil {
 		add(line{ok, "paplay", "som da notificação", ""})
+	} else if _, err := e.LookPath("aplay"); err == nil {
+		add(line{ok, "aplay", "som da notificação", ""})
 	} else {
-		add(line{falta, "pw-play ou paplay", "som da notificação ([interface] notify_sound)",
-			"Arch: pipewire ou libpulse · Debian/Ubuntu: pipewire-bin ou pulseaudio-utils · Fedora: pipewire-utils ou pulseaudio-utils"})
+		add(line{falta, "pw-play, paplay ou aplay", "som da notificação ([interface] notify_sound)",
+			"Arch: pipewire ou libpulse · Debian/Ubuntu: pipewire-bin ou pulseaudio-utils · Fedora: pipewire-utils ou pulseaudio-utils · Void: pipewire"})
 	}
-	out = append(out, binLine(e, "mpv", "vídeos e áudio com velocidade (sem ele usa o GStreamer, sem controles)", pkgs{"mpv", "mpv", "mpv"}))
-	out = append(out, binLine(e, "xdg-open", "abrir links e arquivos sem programa próprio", pkgs{"xdg-utils", "xdg-utils", "xdg-utils"}))
+	out = append(out, binLine(e, "mpv", "vídeos e áudio com velocidade (sem ele usa o GStreamer, sem controles)", pkgs{"mpv", "mpv", "mpv", "mpv"}))
+	out = append(out, binLine(e, "xdg-open", "abrir links e arquivos sem programa próprio", pkgs{"xdg-utils", "xdg-utils", "xdg-utils", "xdg-utils"}))
 
 	// Transcrição (opcional).
 	if cmd, model, err := e.Whisper(); err != nil {
@@ -266,7 +273,7 @@ func Check(e Env) []line {
 	// Terminal do clique.
 	if argv, src, err := e.Terminal(); err != nil {
 		add(line{falta, "terminal do clique", "abrir o zapterm pela notificação e pelo widget",
-			err.Error() + ". Instale kitty, foot, alacritty, wezterm ou ghostty (Arch/Debian/Ubuntu/Fedora: o nome do programa)"})
+			err.Error() + ". Instale kitty, ghostty, wezterm, konsole, ptyxis, gnome-terminal, xfce4-terminal, foot ou alacritty (Arch/Debian/Ubuntu/Fedora/Void: o nome do programa)"})
 	} else {
 		add(line{ok, "terminal do clique", strings.Join(argv, " ") + " (" + src + ")", ""})
 	}
@@ -353,7 +360,22 @@ func gstLines(e Env) []line {
 	wg.Wait()
 	var out []line
 	for i, g := range gstGroups {
-		if m := results[i].missing; len(m) > 0 {
+		m := results[i].missing
+		if g.anyOf {
+			var found []string
+			for _, el := range g.elements {
+				if !slices.Contains(m, el) {
+					found = append(found, el)
+				}
+			}
+			if len(found) > 0 {
+				out = append(out, line{ok, g.what, strings.Join(found, " "), ""})
+			} else {
+				out = append(out, line{falta, g.what, "nenhum encontrado (" + strings.Join(g.elements, " ou ") + ")", g.pkg.String()})
+			}
+			continue
+		}
+		if len(m) > 0 {
 			// Ordem estável (a da lista), não a de quem terminou primeiro.
 			slices.SortFunc(m, func(a, b string) int { return slices.Index(g.elements, a) - slices.Index(g.elements, b) })
 			out = append(out, line{falta, g.what, "faltam: " + strings.Join(m, ", "), g.pkg.String()})

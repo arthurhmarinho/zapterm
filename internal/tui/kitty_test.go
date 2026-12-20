@@ -320,3 +320,38 @@ func TestFocoRetransmiteNoMaximoACada30s(t *testing.T) {
 		t.Fatal("não reenviou depois de 30 s")
 	}
 }
+
+func TestGraphicsTerminal(t *testing.T) {
+	env := func(pairs ...string) func(string) string {
+		m := map[string]string{}
+		for i := 0; i+1 < len(pairs); i += 2 {
+			m[pairs[i]] = pairs[i+1]
+		}
+		return func(k string) string { return m[k] }
+	}
+	casos := []struct {
+		nome string
+		env  func(string) string
+		want bool
+	}{
+		{"kitty por TERM", env("TERM", "xterm-kitty"), true},
+		{"kitty por KITTY_WINDOW_ID", env("KITTY_WINDOW_ID", "1"), true},
+		{"ghostty por TERM", env("TERM", "xterm-ghostty"), true},
+		{"ghostty por TERM_PROGRAM", env("TERM_PROGRAM", "Ghostty"), true},
+		{"ghostty por GHOSTTY_RESOURCES_DIR", env("GHOSTTY_RESOURCES_DIR", "/usr/share/ghostty"), true},
+		{"wezterm por TERM_PROGRAM", env("TERM_PROGRAM", "WezTerm"), true},
+		{"wezterm por WEZTERM_EXECUTABLE", env("WEZTERM_EXECUTABLE", "/usr/bin/wezterm-gui"), true},
+		{"wezterm por WEZTERM_PANE", env("WEZTERM_PANE", "0"), true},
+		{"konsole por KONSOLE_VERSION", env("KONSOLE_VERSION", "240800"), true},
+		{"alacritty", env("TERM", "alacritty"), false},
+		{"gnome-terminal", env("TERM", "xterm-256color", "GNOME_TERMINAL_SCREEN", "/org/gnome/Terminal/screen/1"), false},
+		{"vazio", env(), false},
+		{"kitty dentro do tmux", env("TERM", "tmux-256color", "KITTY_WINDOW_ID", "1", "TMUX", "/tmp/tmux-1000/default,1,0"), false},
+		{"ghostty dentro do screen", env("TERM", "screen.xterm-ghostty", "STY", "1234.pts-0"), false},
+	}
+	for _, c := range casos {
+		if got := graphicsTerminal(c.env); got != c.want {
+			t.Errorf("%s: got %v, want %v", c.nome, got, c.want)
+		}
+	}
+}

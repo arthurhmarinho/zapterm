@@ -77,7 +77,28 @@ func (im *images) frame() { im.tick++ }
 // GraphicsTerminal: o terminal onde isto roda desenha imagens (protocolo
 // gráfico do kitty). O doctor usa a mesma detecção da TUI.
 func GraphicsTerminal() bool {
-	return os.Getenv("TERM") == "xterm-kitty" || os.Getenv("KITTY_WINDOW_ID") != ""
+	return graphicsTerminal(os.Getenv)
+}
+
+func graphicsTerminal(getenv func(string) string) bool {
+	// Dentro de tmux/screen sem passthrough, sequências gráficas viram lixo.
+	// O usuário ainda pode forçar com ZAPTERM_IMAGES=1.
+	if getenv("TMUX") != "" || getenv("STY") != "" {
+		return false
+	}
+	term := getenv("TERM")
+	termProg := getenv("TERM_PROGRAM")
+	switch {
+	case term == "xterm-kitty" || getenv("KITTY_WINDOW_ID") != "":
+		return true
+	case term == "xterm-ghostty" || strings.EqualFold(termProg, "ghostty") || getenv("GHOSTTY_RESOURCES_DIR") != "":
+		return true
+	case strings.EqualFold(termProg, "WezTerm") || getenv("WEZTERM_EXECUTABLE") != "" || getenv("WEZTERM_PANE") != "":
+		return true
+	case getenv("KONSOLE_VERSION") != "":
+		return true
+	}
+	return false
 }
 
 func newImages() *images {
